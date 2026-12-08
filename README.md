@@ -1,0 +1,476 @@
+# Debian 13 + KDE Plasma X11 + PanVK on Android
+
+A clean, reproducible chroot installation for a rooted ARM64 Android device.
+It uses a Debian 13 root filesystem, Termux:X11, KDE Plasma's X11 session, and
+Zink on the custom PanVK driver.
+
+The graphics path was verified on Mali-G610 MC4 devices. Other Mali models and
+Android kernels are not guaranteed to work. This guide intentionally covers
+only the tested PanVK/Zink path, not virgl or software-only Mesa.
+
+## Requirements
+
+- A rooted ARM64 Android device with Magisk or KernelSU.
+- At least 8 GB free in `/data`; more is recommended for applications.
+- BusyBox at `/system/xbin/bb`, with `mount` and `tar` support.
+- Termux from F-Droid or its GitHub releases, not the obsolete Play Store build.
+- The Termux:X11 Android app, matching the `termux-x11-nightly` package.
+- Network access to download the release archives.
+- Root access granted to Termux.
+
+A chroot uses the Android kernel directly. It avoids proot's syscall overhead,
+but X11 presentation still has a readback cost; this is not zero-copy native
+Android rendering.
+
+## 1. Prepare Termux
+
+Run as the normal Termux user:
+
+```sh
+pkg update
+pkg install x11-repo
+pkg install termux-x11-nightly pulseaudio wget tar
+```
+
+## 2. Download the archives
+
+```sh
+mkdir -p ~/chroot-setup
+cd ~/chroot-setup
+
+wget https://github.com/Shiraishi-Arata/chroot/releases/download/rootfs/debian-trixie-arm64-rootfs.tar.gz
+wget https://github.com/Shiraishi-Arata/chroot/releases/download/panvk/panvk-chromium_81f91153ab89_aarch64.tar.gz
+wget https://github.com/Shiraishi-Arata/chroot/releases/download/panvk/panvk-chromium_81f91153ab89_aarch64.tar.gz.sha256
+```
+
+## 3. Extract the Debian rootfs
+
+Use the same chroot path throughout: `/data/local/tmp/chrootDebian`.
+For a reinstall, move or back up an existing installation first; do not extract
+over a running desktop.
+
+```sh
+su -c 'mkdir -p /data/local/tmp/chrootDebian'
+su -c '/system/xbin/bb tar -xpzf /data/data/com.termux/files/home/chroot-setup/debian-trixie-arm64-rootfs.tar.gz -C /data/local/tmp/chrootDebian'
+```
+
+Extraction as root preserves file ownership and permissions. Check the result:
+
+```sh
+su -c 'test -x /data/local/tmp/chrootDebian/bin/bash'
+su -c 'cat /data/local/tmp/chrootDebian/etc/os-release'
+```
+
+Copy the PanVK package into the new rootfs for the later driver step:
+
+```sh
+su -c 'cp /data/data/com.termux/files/home/chroot-setup/panvk-chromium_81f91153ab89_aarch64.tar.gz /data/data/com.termux/files/home/chroot-setup/panvk-chromium_81f91153ab89_aarch64.tar.gz.sha256 /data/local/tmp/chrootDebian/root/'
+```
+
+## 4. Create the root-shell launcher
+
+This script mounts the required Android filesystems, configures DNS, and opens
+a Debian root shell. It is safe to run again; existing mounts are not duplicated.
+
+```sh
+su -c 'cat > /data/local/tmp/debian_shell.sh' <<'EOF'
+#!/bin/sh
+CH=/data/local/tmp/chrootDebian
+TTMP=/data/data/com.termux/files/usr/tmp
+BB=/system/xbin/bb
+ism() { grep -q " $1 " /proc/mounts; }
+
+ism "$CH/dev"     || "$BB" mount --bind /dev "$CH/dev"
+ism "$CH/dev/pts" || "$BB" mount -t devpts devpts "$CH/dev/pts"
+ism "$CH/proc"    || "$BB" mount -t proc proc "$CH/proc"
+ism "$CH/sys"     || "$BB" mount --bind /sys "$CH/sys"
+mkdir -p "$CH/dev/shm"
+ism "$CH/dev/shm" || "$BB" mount -t tmpfs -o size=2G tmpfs "$CH/dev/shm"
+mkdir -p "$CH/sdcard"
+ism "$CH/sdcard"  || "$BB" mount --bind /sdcard "$CH/sdcard"
+ism "$CH/tmp"     || "$BB" mount --bind "$TTMP" "$CH/tmp"
+
+rm -f "$CH/etc/resolv.conf"
+printf '%s\n' 'nameserver 1.1.1.1' > "$CH/etc/resolv.conf"
+
+exec "$BB" chroot "$CH" /usr/bin/env -i HOME=/root TERM="$TERM" \
+  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+  /bin/bash -l
+EOF
+su -c 'chmod 700 /data/local/tmp/debian_shell.sh'
+```
+
+Enter Debian:
+
+```sh
+su -c 'sh /data/local/tmp/debian_shell.sh'
+```
+
+The remaining commands in sections 5 and 6 run inside Debian as root.
+
+## 5. Configure Debian and install Plasma
+
+### Base packages
+
+```sh
+apt update
+apt full-upgrade -y
+apt install -y sudo locales dbus dbus-x11 nano wget ca-certificates \
+  pulseaudio-utils libpulse0 x11-xserver-utils xdg-utils
+```
+
+Run the full system upgrade before installing the custom Mesa package. A later
+Mesa package upgrade can otherwise overwrite part of the custom stack.
+
+### Android network groups
+
+Android's network permissions are group-based. These groups let `apt` and the
+desktop user access the network inside the chroot.
+
+```sh
+getent group aid_inet >/dev/null || groupadd -g 3003 aid_inet
+getent group aid_net_raw >/dev/null || groupadd -g 3004 aid_net_raw
+usermod -g aid_inet _apt
+```
+
+### Locale
+
+```sh
+sed -i 's/^# *en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen
+locale-gen
+printf '%s\n' 'LANG=en_US.UTF-8' > /etc/default/locale
+```
+
+### Time zone
+
+```sh
+sudo dpkg-reconfigure tzdata
+```
+
+### Desktop user
+
+The launcher below uses `arata`. If you choose another name, change both this
+step and `USERNAME=` in the Plasma launcher.
+
+```sh
+adduser arata
+usermod -aG sudo,audio,video,aid_inet,aid_net_raw arata
+```
+
+### D-Bus machine ID
+
+```sh
+[ "$(wc -c < /etc/machine-id 2>/dev/null || echo 0)" -ge 32 ] \
+  || dbus-uuidgen > /etc/machine-id
+```
+
+### KDE Plasma and verification tools
+
+```sh
+apt install -y kde-plasma-desktop kwin-x11 vulkan-tools mesa-utils glmark2
+command -v startplasma-x11
+```
+
+The last command must print a path. This guide uses Plasma X11 deliberately;
+Termux:X11 is an X server, not a Wayland compositor.
+
+## 6. Install the custom PanVK/Zink stack
+
+Still inside Debian as root, download the pinned installer and rollback tool:
+
+```sh
+mkdir -p /root/panvk-chromium
+wget -O /root/panvk-chromium/install.sh \
+  https://raw.githubusercontent.com/Shiraishi-Arata/mesa-for-android-container/81f91153ab89099368dcc95fd986c537b32a5b46/panvk-chromium/install.sh
+wget -O /root/panvk-chromium/uninstall.sh \
+  https://raw.githubusercontent.com/Shiraishi-Arata/mesa-for-android-container/81f91153ab89099368dcc95fd986c537b32a5b46/panvk-chromium/uninstall.sh
+chmod 700 /root/panvk-chromium/install.sh /root/panvk-chromium/uninstall.sh
+```
+
+Install the archive:
+
+```sh
+cd /root
+./panvk-chromium/install.sh ./panvk-chromium_81f91153ab89_aarch64.tar.gz
+```
+
+The installer:
+
+- verifies the package checksum before replacing files;
+- backs up every replaced file under `/var/backups/panvk-chromium/`;
+- installs the complete PanVK, Zink, EGL, and GLX stack;
+- configures Zink and the PanVK ICD in `/etc/environment`;
+- runs `ldconfig`.
+
+Save the printed backup path for rollback. Do not replace this step with a raw
+`tar -C /` installation; raw extraction provides neither rollback nor the
+required login environment.
+
+Exit the Debian root shell and return to Termux:
+
+```sh
+exit
+```
+
+## 7. Create the Plasma launchers
+
+### Root-side session launcher
+
+Create `/data/local/tmp/start_debian_plasma.sh` from Termux:
+
+```sh
+su -c 'cat > /data/local/tmp/start_debian_plasma.sh' <<'EOF'
+#!/bin/sh
+CH=/data/local/tmp/chrootDebian
+TTMP=/data/data/com.termux/files/usr/tmp
+BB=/system/xbin/bb
+USERNAME=arata
+ism() { grep -q " $1 " /proc/mounts; }
+
+ism "$CH/dev"     || "$BB" mount --bind /dev "$CH/dev"
+ism "$CH/dev/pts" || "$BB" mount -t devpts devpts "$CH/dev/pts"
+ism "$CH/proc"    || "$BB" mount -t proc proc "$CH/proc"
+ism "$CH/sys"     || "$BB" mount --bind /sys "$CH/sys"
+mkdir -p "$CH/dev/shm"
+ism "$CH/dev/shm" || "$BB" mount -t tmpfs -o size=2G tmpfs "$CH/dev/shm"
+mkdir -p "$CH/sdcard"
+ism "$CH/sdcard"  || "$BB" mount --bind /sdcard "$CH/sdcard"
+ism "$CH/tmp"     || "$BB" mount --bind "$TTMP" "$CH/tmp"
+
+rm -f "$CH/etc/resolv.conf"
+printf '%s\n' 'nameserver 1.1.1.1' > "$CH/etc/resolv.conf"
+
+# These expressions must be expanded inside the chroot, not by Android's shell.
+# shellcheck disable=SC2016
+"$BB" chroot "$CH" /bin/sh -c '
+  export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  [ "$(wc -c < /etc/machine-id 2>/dev/null || echo 0)" -ge 32 ] \
+    || dbus-uuidgen > /etc/machine-id
+  rm -f /run/dbus/pid /var/run/dbus/pid
+  mkdir -p /run/dbus
+  dbus-daemon --system --fork'
+
+S=$CH/home/$USERNAME/.start_plasma.sh
+cat > "$S" <<'PLASMA_EOF'
+#!/bin/sh
+XDG_RUNTIME_DIR="/tmp/runtime-$(id -u)"
+export XDG_RUNTIME_DIR
+rm -rf "$XDG_RUNTIME_DIR/dbus-1"
+mkdir -p "$XDG_RUNTIME_DIR"
+chmod 700 "$XDG_RUNTIME_DIR"
+
+export DISPLAY=:0
+export PULSE_SERVER=127.0.0.1
+export XDG_SESSION_TYPE=x11
+export XDG_CURRENT_DESKTOP=KDE
+export KDE_FULL_SESSION=true
+
+unset LIBGL_ALWAYS_SOFTWARE LIBGL_KOPPER_DISABLE
+unset MESA_GL_VERSION_OVERRIDE MESA_GLSL_VERSION_OVERRIDE
+export MESA_LOADER_DRIVER_OVERRIDE=zink
+export GALLIUM_DRIVER=zink
+export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/panfrost_icd.aarch64.json
+export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
+export QT_QUICK_BACKEND=opengl
+
+# QtQuick still uses OpenGL while KWin compositing is disabled.
+kwriteconfig6 --file kwinrc --group Compositing --key Enabled false
+kwriteconfig6 --file startkderc --group General --key systemdBoot false
+
+exec dbus-launch --exit-with-session startplasma-x11
+PLASMA_EOF
+
+chmod 700 "$S"
+"$BB" chroot "$CH" /bin/chown "$USERNAME:$USERNAME" "/home/$USERNAME/.start_plasma.sh"
+exec "$BB" chroot "$CH" /bin/su - "$USERNAME" -c "/home/$USERNAME/.start_plasma.sh"
+EOF
+su -c 'chmod 700 /data/local/tmp/start_debian_plasma.sh'
+```
+
+### Termux-side launcher
+
+Create `~/debian-plasma.sh` as the normal Termux user:
+
+```sh
+cat > ~/debian-plasma.sh <<'EOF'
+#!/bin/bash
+export XDG_RUNTIME_DIR="$HOME/.runtime"
+mkdir -p "$XDG_RUNTIME_DIR"
+chmod 700 "$XDG_RUNTIME_DIR"
+su -c "chown $(id -u):$(id -g) $PREFIX/tmp; chmod 1777 $PREFIX/tmp"
+
+pkill -f com.termux.x11 2>/dev/null
+pkill pulseaudio 2>/dev/null
+rm -f "$PREFIX/tmp/.X0-lock" "$PREFIX/tmp/.X11-unix/X0"
+sleep 1
+
+termux-x11 :0 -ac > "$HOME/x11.log" 2>&1 &
+X11PID=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  [ -S "$PREFIX/tmp/.X11-unix/X0" ] && break
+  sleep 0.5
+done
+if ! kill -0 "$X11PID" 2>/dev/null || [ ! -S "$PREFIX/tmp/.X11-unix/X0" ]; then
+  printf '%s\n' 'termux-x11 failed; inspect ~/x11.log' >&2
+  exit 1
+fi
+am start --user 0 -n com.termux.x11/com.termux.x11.MainActivity >/dev/null 2>&1
+
+pulseaudio --daemonize=no --exit-idle-time=-1 \
+  --load='module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1' \
+  > "$HOME/pulse.log" 2>&1 &
+
+chmod 1777 "$PREFIX/tmp"
+exec su -c 'sh /data/local/tmp/start_debian_plasma.sh'
+EOF
+chmod 700 ~/debian-plasma.sh
+```
+
+## 8. Start and verify
+
+Starting the launcher stops the existing Termux:X11 and PulseAudio processes,
+so save work in graphical applications first.
+
+```sh
+~/debian-plasma.sh
+```
+
+The Termux:X11 app should open into Plasma. Inside a KDE terminal, logged in as
+`arata`, run:
+
+```sh
+vulkaninfo --summary
+eglinfo -B
+glxinfo -B
+glmark2 --size 1280x720 -b terrain:duration=5
+```
+
+Expected results on the tested Mali-G610 setup:
+
+- Vulkan selects `Mali-G610 MC4`, not llvmpipe.
+- EGL initializes the X11, surfaceless, and device platforms.
+- GLX reports `direct rendering: Yes` and `Accelerated: yes`.
+- OpenGL reports Zink with `MESA_PANVK` and Mesa commit `81f91153ab`.
+- No `failed to create dri2 screen`, `drisw`, QtQuick software fallback, or
+  `GL_EXT_shader_texture_lod` errors appear.
+
+KWin compositing is intentionally disabled for reliability. Plasma's QtQuick
+interface still renders through OpenGL.
+
+## Updates and rollback
+
+### After a Debian Mesa upgrade
+
+If `apt` replaces Mesa files, reinstall the same verified archive from the
+Debian root shell:
+
+```sh
+cd /root
+./panvk-chromium/install.sh ./panvk-chromium_81f91153ab89_aarch64.tar.gz
+```
+
+Each installation creates a new backup. Start a new login session afterwards.
+
+### Restore distribution Mesa
+
+Use the backup path printed by the installer:
+
+```sh
+cd /root
+./panvk-chromium/uninstall.sh /var/backups/panvk-chromium/BACKUP_DIRECTORY
+```
+
+Start a new login session after rollback. The PanVK package does not include
+the Gallium llvmpipe/swrast fallback; do not force `GALLIUM_DRIVER=llvmpipe` or
+`LIBGL_ALWAYS_SOFTWARE=1` with this custom stack.
+
+## Troubleshooting
+
+### `apt` fails only for `_apt` or the desktop user
+
+Recheck the `aid_inet` and `aid_net_raw` group steps, then start a new login
+session. Android network group changes do not retrofit existing processes.
+
+### DNS fails
+
+Check `/etc/resolv.conf` inside Debian. Both launchers replace a dangling
+symlink with a regular file containing `nameserver 1.1.1.1`.
+
+### D-Bus reports an empty machine ID
+
+Run this as Debian root:
+
+```sh
+dbus-uuidgen > /etc/machine-id
+```
+
+Then restart the desktop.
+
+### EGL/GLX tries `drisw` or QtQuick falls back to software
+
+Do not reuse an older `GPU=soft` launcher. The launcher in this guide removes
+software overrides and selects Zink for the entire Plasma session. Start a new
+desktop session after changing it.
+
+In a KDE terminal, the following must not print software overrides:
+
+```sh
+env | grep -E 'LIBGL|GALLIUM_DRIVER|MESA_LOADER_DRIVER_OVERRIDE|VK_DRIVER_FILES|QT_QUICK_BACKEND'
+```
+
+Expected values include `GALLIUM_DRIVER=zink`,
+`MESA_LOADER_DRIVER_OVERRIDE=zink`, the PanVK ICD path, and
+`QT_QUICK_BACKEND=opengl`. No `LIBGL_ALWAYS_SOFTWARE` or
+`LIBGL_KOPPER_DISABLE` value should be present.
+
+### Vulkan lists both Mali and llvmpipe
+
+Ensure this exact ICD selection is present in the session:
+
+```sh
+export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/panfrost_icd.aarch64.json
+```
+
+Then open a new desktop session.
+
+### Black screen or immediate exit
+
+Inspect the logs from Termux:
+
+```sh
+cat ~/x11.log
+cat ~/pulse.log
+su -c 'sh /data/local/tmp/start_debian_plasma.sh'
+```
+
+The last command runs Plasma in the foreground and preserves its error output.
+Also verify `command -v startplasma-x11` inside Debian and confirm that the
+`arata` user exists.
+
+### `sudo` reports a setuid error
+
+Some Android `/data` mounts use `nosuid`. If the device and root-manager setup
+permit it, this can be changed until reboot:
+
+```sh
+su -c 'mount -o remount,suid /data'
+```
+
+Only apply this if the error actually occurs. The installation steps in this
+guide run as root and do not require `sudo`.
+
+### Unrelated desktop warnings
+
+Missing PipeWire, Bluetooth, NetworkManager, polkit, or systemd session services
+are separate from EGL/GLX acceleration. They do not indicate a PanVK failure.
+
+## Source and verified revision
+
+- Driver source and build records:
+  <https://github.com/Shiraishi-Arata/mesa-for-android-container/tree/custom/panvk-chromium>
+- Installed Mesa revision:
+  [`81f91153ab89`](https://github.com/Shiraishi-Arata/mesa-for-android-container/commit/81f91153ab89099368dcc95fd986c537b32a5b46)
+- Tested renderer: `zink Vulkan 1.4 (Mali-G610 MC4 / MESA_PANVK)`.
+- Verified on two Debian 13 chroot installations with KDE Plasma X11 or
+  Chromium/Electron workloads. This is not a claim that every application or
+  Mali GPU is supported.
