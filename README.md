@@ -29,7 +29,9 @@ Run as the normal Termux user:
 ```sh
 pkg update
 pkg install x11-repo
-pkg install termux-x11-nightly pulseaudio wget tar
+pkg install root-repo
+pkg install tur-repo
+pkg install termux-x11-nightly pulseaudio wget tar tsu virglrenderer virglrenderer-android
 ```
 
 ## 2. Download the archives
@@ -89,6 +91,8 @@ ism "$CH/dev/shm" || "$BB" mount -t tmpfs -o size=2G tmpfs "$CH/dev/shm"
 mkdir -p "$CH/sdcard"
 ism "$CH/sdcard"  || "$BB" mount --bind /sdcard "$CH/sdcard"
 ism "$CH/tmp"     || "$BB" mount --bind "$TTMP" "$CH/tmp"
+
+chmod 1777 $CH/tmp
 
 rm -f "$CH/etc/resolv.conf"
 printf '%s\n' 'nameserver 1.1.1.1' > "$CH/etc/resolv.conf"
@@ -236,6 +240,9 @@ ism "$CH/dev/shm" || "$BB" mount -t tmpfs -o size=2G tmpfs "$CH/dev/shm"
 mkdir -p "$CH/sdcard"
 ism "$CH/sdcard"  || "$BB" mount --bind /sdcard "$CH/sdcard"
 ism "$CH/tmp"     || "$BB" mount --bind "$TTMP" "$CH/tmp"
+
+chmod 1777 $CH/tmp
+chmod 666 $CH/dev/fuse
 
 rm -f "$CH/etc/resolv.conf"
 printf '%s\n' 'nameserver 1.1.1.1' > "$CH/etc/resolv.conf"
