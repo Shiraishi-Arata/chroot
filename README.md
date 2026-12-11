@@ -280,8 +280,8 @@ export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/panfrost_icd.aarch64.json
 export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
 export QT_QUICK_BACKEND=opengl
 
-# QtQuick still uses OpenGL while KWin compositing is disabled.
-kwriteconfig6 --file kwinrc --group Compositing --key Enabled false
+# Start KWin's OpenGL compositor with the Plasma session.
+kwriteconfig6 --file kwinrc --group Compositing --key Enabled true
 kwriteconfig6 --file startkderc --group General --key systemdBoot false
 
 exec dbus-launch --exit-with-session startplasma-x11
@@ -361,8 +361,34 @@ Expected results on the tested Mali-G610 setup:
 - No `failed to create dri2 screen`, `drisw`, QtQuick software fallback, or
   `GL_EXT_shader_texture_lod` errors appear.
 
-KWin compositing is intentionally disabled for reliability. Plasma's QtQuick
-interface still renders through OpenGL.
+KWin compositing starts with Plasma and uses OpenGL through the same Zink/PanVK
+stack. Confirm that the compositor is active:
+
+```sh
+qdbus6 org.kde.KWin /Compositor org.freedesktop.DBus.Properties.Get \
+  org.kde.kwin.Compositing active
+```
+
+The command must print `true`. KWin's support information should report
+`Compositing Type: OpenGL` and the Zink/PanVK renderer:
+
+```sh
+qdbus6 org.kde.KWin /KWin org.kde.KWin.supportInformation
+```
+
+Compositing was verified on Mali-G610 with Mesa 27.0.0-devel (`26edc08032`),
+using OpenGL 2 shaders over GLX; no additional `KWIN_*` overrides were needed.
+Other Mesa builds, including the pinned archive, still require the checks above.
+
+If enabling compositing produces a black screen on another device, press
+<kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> to toggle the compositor off.
+Disable it on subsequent logins with:
+
+```sh
+kwriteconfig6 --file kwinrc --group Compositing --key Enabled false
+```
+
+Then start a new desktop session and inspect the logs as described below.
 
 ## Updates and rollback
 
