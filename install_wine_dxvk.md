@@ -155,6 +155,11 @@ export BOX64_NOBANNER=1
 export WINEDLLOVERRIDES="d3d11,dxgi,d3d10core=n"
 export DXVK_LOG_LEVEL=${DXVK_LOG_LEVEL:-none}
 
+# Mali-G610 fixed-heap workaround for DXVK. Newer PanVK builds default to this.
+export PANVK_KBASE_HEAP_CHUNKS=400,400
+export PANVK_KBASE_HEAP_RENEW_INTERVAL=0
+export PANVK_KBASE_HEAP_RENEW_WORK=0
+
 # Enter the program's own directory first, like a Windows double-click would
 TARGET="${1:-}"
 if [ -n "$TARGET" ] && [ -f "$TARGET" ]; then
@@ -170,6 +175,11 @@ fi
 
 exec $BOX64BIN/box64 $WINEBIN/wine "$@"
 ```
+
+The fixed-heap settings prevent renewal and OOM growth faults. Older PanVK
+builds can also allocate a 400 MiB spare heap per Vulkan queue; newer builds
+skip it. See the main `README.md` fixed-heap note for the revision and memory
+tradeoff.
 
 Run any Windows program with it:
 

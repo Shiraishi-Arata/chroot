@@ -278,6 +278,12 @@ export MESA_LOADER_DRIVER_OVERRIDE=zink
 export GALLIUM_DRIVER=zink
 export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/panfrost_icd.aarch64.json
 export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
+
+# Mali-G610: fixed 400 MiB tiler heap; avoid growth and replacement faults.
+export PANVK_KBASE_HEAP_CHUNKS=400,400
+export PANVK_KBASE_HEAP_RENEW_INTERVAL=0
+export PANVK_KBASE_HEAP_RENEW_WORK=0
+
 export QT_QUICK_BACKEND=opengl
 
 # Start KWin's OpenGL compositor with the Plasma session.
@@ -293,6 +299,16 @@ exec "$BB" chroot "$CH" /bin/su - "$USERNAME" -c "/home/$USERNAME/.start_plasma.
 EOF
 su -c 'chmod 700 /data/local/tmp/start_debian_plasma.sh'
 ```
+
+The three `PANVK_KBASE_HEAP_*` variables are required when using the pinned
+older archive for sustained Mali-G610 workloads. They disable heap renewal and
+commit all 400 chunks upfront; smaller fixed heaps can still fault. Driver
+builds containing
+[`ac0ed238f89`](https://github.com/Shiraishi-Arata/mesa-for-android-container/commit/ac0ed238f89fe54fb1baaef09cfc0d2afe0cf564)
+use this behavior by default and also skip spare-heap creation. On older
+builds, expect one 400 MiB heap plus a 400 MiB spare per Vulkan queue; newer
+builds avoid the spare. Removing these overrides re-enables heap growth and
+replacement, which can reintroduce CSG translation faults.
 
 ### Termux-side launcher
 
@@ -350,7 +366,14 @@ vulkaninfo --summary
 eglinfo -B
 glxinfo -B
 glmark2 --size 1280x720 -b terrain:duration=5
+
+# Confirm the fixed-heap settings on older driver builds.
+env | grep -E '^PANVK_KBASE_HEAP_(CHUNKS|RENEW_INTERVAL|RENEW_WORK)='
 ```
+
+The environment check must print `PANVK_KBASE_HEAP_CHUNKS=400,400` and both
+renewal values as `0`. Newer driver builds have these behaviors by default, so
+the variables are optional there.
 
 Expected results on the tested Mali-G610 setup:
 
@@ -503,6 +526,9 @@ are separate from EGL/GLX acceleration. They do not indicate a PanVK failure.
   <https://github.com/Shiraishi-Arata/mesa-for-android-container/tree/custom/panvk-chromium>
 - Installed Mesa revision:
   [`81f91153ab89`](https://github.com/Shiraishi-Arata/mesa-for-android-container/commit/81f91153ab89099368dcc95fd986c537b32a5b46)
+  (base archive; use the fixed-heap environment block above).
+- Newer v10 fixed-heap revision:
+  [`ac0ed238f89`](https://github.com/Shiraishi-Arata/mesa-for-android-container/commit/ac0ed238f89fe54fb1baaef09cfc0d2afe0cf564)
 - Tested renderer: `zink Vulkan 1.4 (Mali-G610 MC4 / MESA_PANVK)`.
 - Verified on two Debian 13 chroot installations with KDE Plasma X11 or
   Chromium/Electron workloads. This is not a claim that every application or
