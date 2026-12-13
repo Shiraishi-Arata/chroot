@@ -467,6 +467,89 @@ replace the last line with:
 exec dbus-run-session openbox-session
 ```
 
+## 9. Set up Android to sway clipboard
+
+This is a one-way clipboard bridge from Android to sway. It uses the shared
+`/tmp` directory, which is the same as `$PREFIX/tmp` in Termux.
+
+### Start the Android clipboard bridge in Termux
+
+Install the Termux:API companion app and package:
+
+```sh
+pkg install termux-api
+
+cat > ~/clip-in.sh <<'EOF'
+#!/bin/sh
+last=""
+while sleep 1; do
+  c=$(termux-clipboard-get 2>/dev/null)
+  if [ -n "$c" ] && [ "$c" != "$last" ]; then
+    last=$c
+    printf '%s' "$c" > "$PREFIX/tmp/android-clip"
+  fi
+done
+EOF
+chmod 700 ~/clip-in.sh
+
+nohup ~/clip-in.sh > "$HOME/clip-in.log" 2>&1 &
+```
+
+To restart this bridge automatically with the desktop, add these lines to
+`~/arch-sway.sh` immediately before its final `exec su -c ...` line:
+
+```sh
+pkill -f "$HOME/clip-in.sh" 2>/dev/null
+nohup "$HOME/clip-in.sh" > "$HOME/clip-in.log" 2>&1 &
+```
+
+### Import the clipboard inside sway
+
+Install `wl-clipboard`, then create the Wayland-side bridge:
+
+```sh
+pacman -S --needed wl-clipboard
+mkdir -p ~/.local/bin
+
+cat > ~/.local/bin/clipin <<'EOF'
+#!/bin/sh
+last=""
+while sleep 1; do
+  [ -f /tmp/android-clip ] || continue
+  c=$(cat /tmp/android-clip)
+  if [ -n "$c" ] && [ "$c" != "$last" ]; then
+    last=$c
+    printf '%s' "$c" | wl-copy
+  fi
+done
+EOF
+chmod +x ~/.local/bin/clipin
+```
+
+Add it to sway's startup commands so it starts after `WAYLAND_DISPLAY` is
+available:
+
+```sh
+grep -qxF 'exec --no-startup-id ~/.local/bin/clipin' ~/.config/sway/config || \
+  printf '%s\n' 'exec --no-startup-id ~/.local/bin/clipin' >> ~/.config/sway/config
+```
+
+Restart sway, or start the bridge once without restarting:
+
+```sh
+nohup ~/.local/bin/clipin > "$HOME/clipin.log" 2>&1 &
+```
+
+Copy some text in Android, wait one or two seconds, then run this inside sway:
+
+```sh
+wl-paste
+```
+
+It should print the Android clipboard text. If `/tmp/android-clip` does not
+update, open the Termux:API app and grant clipboard access; Android may
+restrict clipboard reads while the companion app is in the background.
+
 ## Updates and rollback
 
 ### After a pacman Mesa or glvnd upgrade
