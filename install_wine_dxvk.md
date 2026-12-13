@@ -11,13 +11,13 @@ ARM64, Wine provides the Windows API layer, and DXVK translates Direct3D 11 to t
 Mali GPU through Mesa's PanVK Vulkan driver.
 
 The graphics path is the same PanVK driver family verified in the main
-`README.md`. It was tested with a Unity 6000 game that reported
+`debian.md`. It was tested with a Unity 6000 game that reported
 `Renderer: Mali-G610 MC4` under DXVK. Other Mali models, Adreno GPUs, and older
 Android kernels are not covered.
 
 ## Requirements
 
-- Debian 13 (Trixie) ARM64, on hardware or inside the chroot described in `README.md`.
+- Debian 13 (Trixie) ARM64, on hardware or inside the chroot described in `debian.md`.
 - A working Vulkan device: `vulkaninfo --summary` must list `Mali-G610`, not llvmpipe.
 - An X11 display: the local desktop, or Termux:X11 with `DISPLAY=:0`.
 - At least 6 GB free under `/home` for Wine, the prefix, and shader caches.
@@ -178,7 +178,7 @@ exec $BOX64BIN/box64 $WINEBIN/wine "$@"
 
 The fixed-heap settings prevent renewal and OOM growth faults. Older PanVK
 builds can also allocate a 400 MiB spare heap per Vulkan queue; newer builds
-skip it. See the main `README.md` fixed-heap note for the revision and memory
+skip it. See the main `debian.md` fixed-heap note for the revision and memory
 tradeoff.
 
 Run any Windows program with it:
