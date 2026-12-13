@@ -1,0 +1,98 @@
+diff --git a/render/allocator/allocator.c b/render/allocator/allocator.c
+index b7dbf3d..9dbb93f 100644
+--- a/render/allocator/allocator.c
++++ b/render/allocator/allocator.c
+@@ -36,7 +36,11 @@ void wlr_allocator_init(struct wlr_allocator *alloc,
+  * https://gitlab.freedesktop.org/mesa/drm/-/merge_requests/110
+  */
+ static int reopen_drm_node(int drm_fd, bool allow_render_node) {
+-	if (drmIsMaster(drm_fd)) {
++	/* drmIsMaster() issues an AUTH_MAGIC ioctl, which crashes Rockchip
++	 * vendor kernels (CONFIG_DRM_IGNORE_IOTCL_PERMIT) on a non-master fd.
++	 * Render nodes can never be DRM masters, so don't even ask. */
++	if (drmGetNodeTypeFromFd(drm_fd) == DRM_NODE_PRIMARY &&
++			drmIsMaster(drm_fd)) {
+ 		// Only recent kernels support empty leases
+ 		uint32_t lessee_id;
+ 		int lease_fd = drmModeCreateLease(drm_fd, NULL, 0, O_CLOEXEC, &lessee_id);
+@@ -77,7 +81,11 @@ static int reopen_drm_node(int drm_fd, bool allow_render_node) {
+ 	// we're running under the DRM backend), we need to use the legacy DRM
+ 	// authentication mechanism to have the permission to manipulate DRM dumb
+ 	// buffers.
+-	if (drmIsMaster(drm_fd) && drmGetNodeTypeFromFd(new_fd) == DRM_NODE_PRIMARY) {
++	//
++	// Check the node type first: drmIsMaster() issues an AUTH_MAGIC ioctl,
++	// which crashes Rockchip vendor kernels (CONFIG_DRM_IGNORE_IOTCL_PERMIT)
++	// when the fd is not a master fd. Render nodes never need this auth.
++	if (drmGetNodeTypeFromFd(new_fd) == DRM_NODE_PRIMARY && drmIsMaster(drm_fd)) {
+ 		drm_magic_t magic;
+ 		if (drmGetMagic(new_fd, &magic) < 0) {
+ 			wlr_log_errno(WLR_ERROR, "drmGetMagic failed");
+@@ -137,8 +145,10 @@ struct wlr_allocator *wlr_allocator_autocreate(struct wlr_backend *backend,
+ 	}
+ 
+ 	uint32_t drm_caps = WLR_BUFFER_CAP_DMABUF | WLR_BUFFER_CAP_DATA_PTR;
+-	if ((backend_caps & drm_caps) && (renderer_caps & drm_caps)
+-			&& drm_fd >= 0 && drmIsMaster(drm_fd)) {
++	if ((backend_caps & drm_caps) && (renderer_caps & drm_caps) &&
++			drm_fd >= 0 &&
++			drmGetNodeTypeFromFd(drm_fd) == DRM_NODE_PRIMARY &&
++			drmIsMaster(drm_fd)) {
+ 		wlr_log(WLR_DEBUG, "Trying to create drm dumb allocator");
+ 		int dumb_fd = reopen_drm_node(drm_fd, false);
+ 		if (dumb_fd < 0) {
+diff --git a/render/vulkan/renderer.c b/render/vulkan/renderer.c
+index da17a47..e057a8b 100644
+--- a/render/vulkan/renderer.c
++++ b/render/vulkan/renderer.c
+@@ -2615,9 +2615,13 @@ struct wlr_renderer *wlr_vk_renderer_create_with_drm_fd(int drm_fd) {
+ 		goto error;
+ 	}
+ 
+-	// Do not use the drm_fd that was passed in: we should prefer the render
+-	// node even if a primary node was provided
++	// Prefer the render node reported by VK_EXT_physical_device_drm, but fall
++	// back to the DRM fd that was passed in if the Vulkan device has no DRM
++	// node (e.g. Mali via kbase).
+ 	dev->drm_fd = vulkan_open_phdev_drm_fd(phdev);
++	if (dev->drm_fd < 0) {
++		dev->drm_fd = fcntl(drm_fd, F_DUPFD_CLOEXEC, 0);
++	}
+ 
+ 	return vulkan_renderer_create_for_device(dev);
+ 
+diff --git a/render/vulkan/vulkan.c b/render/vulkan/vulkan.c
+index 0c0445d..3d7dd78 100644
+--- a/render/vulkan/vulkan.c
++++ b/render/vulkan/vulkan.c
+@@ -346,16 +346,22 @@ VkPhysicalDevice vulkan_find_drm_phdev(struct wlr_vk_instance *ini, int drm_fd)
+ 
+ 		bool found;
+ 		if (drm_fd >= 0) {
+-			if (!has_drm_props) {
+-				wlr_log(WLR_DEBUG, "  Ignoring physical device \"%s\": "
+-					"VK_EXT_physical_device_drm not supported",
+-					phdev_props.deviceName);
+-				continue;
++			if (has_drm_props) {
++				dev_t primary_devid = makedev(drm_props.primaryMajor, drm_props.primaryMinor);
++				dev_t render_devid = makedev(drm_props.renderMajor, drm_props.renderMinor);
++				found = primary_devid == drm_stat.st_rdev || render_devid == drm_stat.st_rdev;
++			} else {
++				found = false;
+ 			}
+ 
+-			dev_t primary_devid = makedev(drm_props.primaryMajor, drm_props.primaryMinor);
+-			dev_t render_devid = makedev(drm_props.renderMajor, drm_props.renderMinor);
+-			found = primary_devid == drm_stat.st_rdev || render_devid == drm_stat.st_rdev;
++			/* Devices without a matching DRM node (e.g. Mali via kbase)
++			 * can never match the DRM fd. Fall back to the first non-CPU
++			 * device; the caller reuses the fd it already has. */
++			if (!found && phdev_props.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) {
++				wlr_log(WLR_INFO, "  Using non-matching physical device \"%s\"",
++					phdev_props.deviceName);
++				found = true;
++			}
+ 		} else {
+ 			found = phdev_props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+ 		}

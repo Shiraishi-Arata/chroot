@@ -12,13 +12,17 @@ are not guaranteed to work.
 **Known limitations:**
 
 - **Termux:X11 is an X server, not a Wayland compositor.** sway runs nested
-  inside it using wlroots' X11 backend with the software (`pixman`) renderer.
-  The compositor itself is therefore not GPU accelerated. On the tested
-  Mali-G610 setup, XWayland clients inside sway use llvmpipe; an X11 client can
-  also fail with `glXChooseFBConfig() failed`. The reliable accelerated X11
-  target is the outer Termux:X11 display (`:0`), not sway's nested XWayland
-  display (`:1`). If you need accelerated applications inside the desktop,
-  use the X11 window manager fallback at the end of section 8.
+  inside it using wlroots' X11 backend. Stock wlroots 0.20 refuses to create
+  a GPU renderer without a DRM render node that matches the Vulkan device,
+  and Mali through `mali_kbase` exposes none - so this guide builds a patched
+  wlroots (section 5.1) and uses the Vulkan renderer on PanVK. The compositor
+  and Wayland clients are then GPU accelerated. XWayland clients inside sway
+  still use llvmpipe because wlroots exposes no DRM fd to Xwayland; an X11
+  client can also fail with `glXChooseFBConfig() failed`. The reliable
+  accelerated X11 target is the outer Termux:X11 display (`:0`), not sway's
+  nested XWayland display (`:1`). If you need accelerated X11 applications
+  inside the desktop, use the X11 window manager fallback at the end of
+  section 8.
 - The PanVK heap settings below were verified on Mali-G610 MC4 only.
 
 ## Requirements
@@ -238,6 +242,40 @@ If pacman asks which package should provide `vulkan-driver`, choose
 `vulkan-swrast`. Do not install `vulkan-panfrost`, whose files could collide
 with the custom ICD. The session variables below pin the PanVK ICD regardless.
 
+### Patched wlroots for GPU rendering
+
+Stock wlroots 0.20 requires a DRM render node and matches it against the
+Vulkan device. Mali through `mali_kbase` exposes no DRM node, so renderer
+creation fails. Worse, Rockchip vendor kernels enable
+`CONFIG_DRM_IGNORE_IOTCL_PERMIT`, which turns the `AUTH_MAGIC` probe in
+`drmIsMaster()` into a kernel oops. Build wlroots from source with the patch
+in `patches/wlroots-nested-x11-no-drm-node.patch`:
+
+```sh
+pacman -S --needed meson ninja vulkan-headers git
+git clone --depth 1 --branch 0.20.2 https://gitlab.freedesktop.org/wlroots/wlroots.git
+cd wlroots
+git apply /path/to/wlroots-nested-x11-no-drm-node.patch
+meson setup build --prefix=/usr --buildtype=release -Dexamples=false
+ninja -C build
+ninja -C build install
+ldconfig
+cd ..
+```
+
+The patch lets the Vulkan renderer pair PanVK with the Rockchip render node,
+and guards the `drmIsMaster()` calls so render nodes never issue `AUTH_MAGIC`.
+
+Install the small `drmAuthMagic()` shim as a safety net and remove sway's
+`cap_sys_nice` file capability, which forces the dynamic loader to ignore
+`LD_PRELOAD`:
+
+```sh
+gcc -shared -fPIC -O2 -o /usr/local/lib/libdrm_auth_shim.so /path/to/drm_auth_shim.c -ldl
+setcap -r /usr/bin/sway
+getcap /usr/bin/sway   # must print nothing
+```
+
 ### Set up clipboard import inside sway
 
 Install `wl-clipboard`, then switch to the desktop user so the bridge and its
@@ -347,10 +385,15 @@ export PULSE_SERVER=127.0.0.1
 export XDG_SESSION_TYPE=wayland
 export XDG_CURRENT_DESKTOP=sway
 
-# sway runs nested in Termux:X11 with the software renderer.
+# sway runs nested in Termux:X11 with the Vulkan renderer on PanVK.
 export WLR_BACKENDS=x11
-export WLR_RENDERER=pixman
+export WLR_RENDERER=vulkan
 export WLR_NO_HARDWARE_CURSORS=1
+
+# Safety net for the Rockchip DRM kernel bug: drmAuthMagic() on a non-master
+# fd oopses the kernel (CONFIG_DRM_IGNORE_IOTCL_PERMIT). The shim logs and
+# short-circuits it. Requires sway to have no file capabilities.
+export LD_PRELOAD=/usr/local/lib/libdrm_auth_shim.so
 
 unset LIBGL_ALWAYS_SOFTWARE LIBGL_KOPPER_DISABLE
 unset MESA_GL_VERSION_OVERRIDE MESA_GLSL_VERSION_OVERRIDE
@@ -532,9 +575,10 @@ What to expect:
   access; Android may restrict reads while the companion app is in the
   background.
 - `eglinfo` and `glxinfo` inside nested sway may use llvmpipe or fail to find
-  an FBConfig. Run them with `DISPLAY=:0` to test the accelerated outer X11
-  path. The compositor's pixman renderer does not accelerate nested Wayland or
-  XWayland clients.
+  an FBConfig: those are XWayland/EGL paths. Wayland clients are the
+  accelerated path - `glmark2-wayland` must report
+  `zink Vulkan 1.4(Mali-G610 MC4 (MESA_PANVK))`. Run X11 tools with
+  `DISPLAY=:0` to test the accelerated outer X11 path instead.
 - No `failed to create dri2 screen`, `drisw`, or `GL_EXT_shader_texture_lod`
   errors is the goal for the GL tools on `DISPLAY=:0`.
 
@@ -655,15 +699,20 @@ Termux:X11 display resolution, then reload.
 ### GL falls back to software or applications fail to start
 
 First check which X display is active. Inside sway, `DISPLAY` normally points
-to its nested XWayland server (`:1`), which uses llvmpipe under the pixman
-backend and can fail with `glXChooseFBConfig() failed`. The outer
-Termux:X11 server is `:0` and provides the accelerated Zink/PanVK GLX path:
+to its nested XWayland server (`:1`), which uses llvmpipe and can fail with
+`glXChooseFBConfig() failed`. The outer Termux:X11 server is `:0` and provides
+the accelerated Zink/PanVK GLX path:
 
 ```sh
 echo "DISPLAY=$DISPLAY"
 DISPLAY=:0 glxinfo -B
 DISPLAY=:0 glmark2 --validate
 ```
+
+Wayland-native clients (for example `glmark2-wayland`) run on sway directly
+and must report `zink Vulkan 1.4(Mali-G610 MC4 (MESA_PANVK))`; if they report
+llvmpipe, check `WLR_RENDERER=vulkan` in the session environment and confirm
+the patched wlroots from section 5.1 is installed.
 
 Do not reuse an older software-rendering launcher. The launcher in this guide
 removes software overrides and selects Zink for the entire session. Start a
@@ -732,5 +781,6 @@ PanVK failure.
 - The Arch Linux build and compiler tests passed in
   [workflow run 49042960494](https://github.com/Shiraishi-Arata/mesa-for-android-container/actions/runs/49042960494).
 - Tested renderer: `zink Vulkan 1.4 (Mali-G610 MC4 / MESA_PANVK)`.
-- sway compositing uses pixman. This is not a claim that every application,
-  Wayland client, or Mali GPU is supported.
+- sway compositing uses the wlroots Vulkan renderer on PanVK with the
+  patched wlroots from section 5.1. This is not a claim that every
+  application, Wayland client, or Mali GPU is supported.
