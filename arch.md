@@ -168,8 +168,13 @@ otherwise overwrite part of the custom stack.
 ### Base packages
 
 ```sh
-pacman -S --needed sudo nano wget dbus libpulse xdg-utils
+pacman -S --needed sudo nano wget dbus libpulse pulseaudio-alsa alsa-utils xdg-utils
 ```
+
+The Termux PulseAudio server owns audio playback. Arch needs only the client
+libraries; `pulseaudio-alsa` also routes ALSA-only applications through that
+server. The session launcher exports `PULSE_SERVER=127.0.0.1`, so do not start
+another PulseAudio daemon inside Arch.
 
 ### Locale
 
@@ -218,7 +223,7 @@ D-Bus daemon needs.
 
 ```sh
 pacman -S --needed sway swaybg xorg-xwayland foot wmenu ttf-dejavu \
-  vulkan-icd-loader vulkan-tools mesa-utils wayland-utils xterm
+  vulkan-icd-loader vulkan-tools mesa-utils wayland-utils xterm xorg-xset
 command -v sway Xwayland foot
 ```
 
@@ -372,6 +377,10 @@ fi
 grep -qxF 'exec --no-startup-id ~/.local/bin/clipin' "$CFG" || \
   printf '%s\n' 'exec --no-startup-id ~/.local/bin/clipin' >> "$CFG"
 
+# Prevent X11 pointer acceleration from amplifying captured mouse movement.
+grep -qxF 'exec --no-startup-id xset m 0 0' "$CFG" || \
+  printf '%s\n' 'exec --no-startup-id xset m 0 0' >> "$CFG"
+
 exec dbus-run-session sway
 SWAY_EOF
 
@@ -481,6 +490,10 @@ vulkaninfo --summary
 eglinfo -B
 xterm &                                 # runs through XWayland
 glxinfo -B
+xset q | grep -A2 'Pointer Control'
+pactl info | grep -E 'Server Name|Default Sink'
+pactl get-sink-mute OpenSL_ES_sink
+speaker-test -c 2 -r 44100 -t sine -f 440 -l 1  # plays a short test tone
 wl-paste                               # prints the Android clipboard text
 
 # Confirm the fixed-heap settings on older driver builds.
@@ -495,6 +508,11 @@ What to expect:
   renewal values as `0`. Newer driver builds have these behaviors by default,
   so the variables are optional there.
 - `xterm` opening confirms XWayland works.
+- `xset q` reports `acceleration: 0/1` and `threshold: 0`, so X11 does not
+  amplify captured mouse movement.
+- `pactl info` connects to the Termux PulseAudio server and reports
+  `Default Sink: OpenSL_ES_sink`; `pactl get-sink-mute` reports `Mute: no`.
+  `speaker-test` plays audio through ALSA into the same PulseAudio server.
 - After copying text in Android and waiting one or two seconds, `wl-paste`
   prints that text. If it does not, open the Termux:API app and grant clipboard
   access; Android may restrict reads while the companion app is in the
