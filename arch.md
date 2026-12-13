@@ -13,10 +13,12 @@ are not guaranteed to work.
 
 - **Termux:X11 is an X server, not a Wayland compositor.** sway runs nested
   inside it using wlroots' X11 backend with the software (`pixman`) renderer.
-  The compositor itself is therefore not GPU accelerated, and GPU rendering
-  for Wayland or XWayland clients inside sway is **unverified**. The Vulkan
-  device check is the reliable test. If you need a simpler graphics path, use
-  the X11 window manager fallback at the end of section 8.
+  The compositor itself is therefore not GPU accelerated. On the tested
+  Mali-G610 setup, XWayland clients inside sway use llvmpipe; an X11 client can
+  also fail with `glXChooseFBConfig() failed`. The reliable accelerated X11
+  target is the outer Termux:X11 display (`:0`), not sway's nested XWayland
+  display (`:1`). If you need accelerated applications inside the desktop,
+  use the X11 window manager fallback at the end of section 8.
 - The PanVK heap settings below were verified on Mali-G610 MC4 only.
 
 ## Requirements
@@ -489,7 +491,6 @@ echo "$WAYLAND_DISPLAY" "$DISPLAY"     # DISPLAY is sway's XWayland display, e.g
 vulkaninfo --summary
 eglinfo -B
 xterm &                                 # runs through XWayland
-glxinfo -B
 xset q | grep -A2 'Pointer Control'
 pactl info | grep -E 'Server Name|Default Sink'
 pactl get-sink-mute OpenSL_ES_sink
@@ -499,6 +500,19 @@ wl-paste                               # prints the Android clipboard text
 # Confirm the fixed-heap settings on older driver builds.
 env | grep -E '^PANVK_KBASE_HEAP_(CHUNKS|RENEW_INTERVAL|RENEW_WORK)='
 ```
+
+To test the accelerated GLX path, override sway's nested XWayland display and
+run the GL tools directly on the outer Termux:X11 server:
+
+```sh
+DISPLAY=:0 glxinfo -B
+DISPLAY=:0 glmark2 --validate
+```
+
+`glxinfo` must report `direct rendering: Yes`, `Accelerated: yes`, and the
+`zink Vulkan ... (MESA_PANVK)` renderer. `glmark2 --validate` must report
+`GL_RENDERER: zink ...` and successful validation. The `DRI3 not available`
+notice is expected from Termux:X11; GLX still works through Zink's X11 WSI.
 
 What to expect:
 
@@ -517,15 +531,15 @@ What to expect:
   prints that text. If it does not, open the Termux:API app and grant clipboard
   access; Android may restrict reads while the companion app is in the
   background.
-- `eglinfo` and `glxinfo` results inside nested sway are not verified. The
-  compositor uses the pixman renderer, so Wayland and XWayland GL clients may
-  not get hardware acceleration, or may fail. Report what you see rather than
-  assuming nested clients are accelerated.
+- `eglinfo` and `glxinfo` inside nested sway may use llvmpipe or fail to find
+  an FBConfig. Run them with `DISPLAY=:0` to test the accelerated outer X11
+  path. The compositor's pixman renderer does not accelerate nested Wayland or
+  XWayland clients.
 - No `failed to create dri2 screen`, `drisw`, or `GL_EXT_shader_texture_lod`
-  errors is the goal for the GL tools.
+  errors is the goal for the GL tools on `DISPLAY=:0`.
 
 An optional benchmark, if packaged for your mirror (`pacman -Ss glmark2`):
-`glmark2 --size 1280x720 -b terrain:duration=5`.
+`DISPLAY=:0 glmark2 --size 1280x720 -b terrain:duration=5`.
 
 ### Fallback: X11 window manager with verified graphics
 
@@ -640,6 +654,17 @@ Termux:X11 display resolution, then reload.
 
 ### GL falls back to software or applications fail to start
 
+First check which X display is active. Inside sway, `DISPLAY` normally points
+to its nested XWayland server (`:1`), which uses llvmpipe under the pixman
+backend and can fail with `glXChooseFBConfig() failed`. The outer
+Termux:X11 server is `:0` and provides the accelerated Zink/PanVK GLX path:
+
+```sh
+echo "DISPLAY=$DISPLAY"
+DISPLAY=:0 glxinfo -B
+DISPLAY=:0 glmark2 --validate
+```
+
 Do not reuse an older software-rendering launcher. The launcher in this guide
 removes software overrides and selects Zink for the entire session. Start a
 new session after changing it. In a `foot` terminal, the following must not
@@ -652,8 +677,8 @@ env | grep -E 'LIBGL|GALLIUM_DRIVER|MESA_LOADER_DRIVER_OVERRIDE|VK_DRIVER_FILES'
 Expected values include `GALLIUM_DRIVER=zink`,
 `MESA_LOADER_DRIVER_OVERRIDE=zink`, and the PanVK ICD path. No
 `LIBGL_ALWAYS_SOFTWARE` or `LIBGL_KOPPER_DISABLE` value should be present. If
-Wayland clients still fail on the nested compositor, use the X11 window manager
-fallback in section 8.
+applications launched inside nested sway still need hardware acceleration, use
+the X11 window manager fallback in section 8.
 
 ### Vulkan lists both Mali and llvmpipe
 
