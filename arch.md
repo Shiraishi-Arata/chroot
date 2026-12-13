@@ -42,7 +42,7 @@ pkg update
 pkg install x11-repo
 pkg install root-repo
 pkg install tur-repo
-pkg install termux-x11-nightly pulseaudio wget tar tsu virglrenderer virglrenderer-android
+pkg install termux-x11-nightly pulseaudio wget tar tsu virglrenderer virglrenderer-android termux-api
 ```
 
 ## 2. Download the archives
@@ -231,6 +231,36 @@ If pacman asks which package should provide `vulkan-driver`, choose
 `vulkan-swrast`. Do not install `vulkan-panfrost`, whose files could collide
 with the custom ICD. The session variables below pin the PanVK ICD regardless.
 
+### Set up clipboard import inside sway
+
+Install `wl-clipboard`, then switch to the desktop user so the bridge and its
+directories have the correct ownership:
+
+```sh
+pacman -S --needed wl-clipboard
+su - arata
+
+mkdir -p ~/.local/bin
+cat > ~/.local/bin/clipin <<'EOF'
+#!/bin/sh
+last=""
+while sleep 1; do
+  [ -f /tmp/android-clip ] || continue
+  c=$(cat /tmp/android-clip)
+  if [ -n "$c" ] && [ "$c" != "$last" ]; then
+    last=$c
+    printf '%s' "$c" | wl-copy
+  fi
+done
+EOF
+chmod +x ~/.local/bin/clipin
+
+exit
+```
+
+The launcher in section 7 adds this bridge to sway's startup commands. `/tmp`
+inside the chroot is the same directory as `$PREFIX/tmp` in Termux.
+
 ## 6. Install the custom PanVK/Zink stack
 
 Still inside Arch as root, extract the native package and refresh the dynamic
@@ -338,6 +368,10 @@ if [ ! -f "$CFG" ]; then
   printf '%s\n' 'output X11-1 mode 1920x1080' >> "$CFG"
 fi
 
+# Start the Android-to-sway clipboard bridge after WAYLAND_DISPLAY is ready.
+grep -qxF 'exec --no-startup-id ~/.local/bin/clipin' "$CFG" || \
+  printf '%s\n' 'exec --no-startup-id ~/.local/bin/clipin' >> "$CFG"
+
 exec dbus-run-session sway
 SWAY_EOF
 
@@ -360,6 +394,24 @@ depends on `/etc/environment` (which Arch does not read for this kind of
 session).
 
 ### Termux-side launcher
+
+Install the Termux:API companion app, then create the Android clipboard
+producer as the normal Termux user:
+
+```sh
+cat > ~/clip-in.sh <<'EOF'
+#!/bin/sh
+last=""
+while sleep 1; do
+  c=$(termux-clipboard-get 2>/dev/null)
+  if [ -n "$c" ] && [ "$c" != "$last" ]; then
+    last=$c
+    printf '%s' "$c" > "$PREFIX/tmp/android-clip"
+  fi
+done
+EOF
+chmod 700 ~/clip-in.sh
+```
 
 Create `~/arch-sway.sh` as the normal Termux user:
 
@@ -391,6 +443,9 @@ am start --user 0 -n com.termux.x11/com.termux.x11.MainActivity >/dev/null 2>&1
 pulseaudio --daemonize=no --exit-idle-time=-1 \
   --load='module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1' \
   > "$HOME/pulse.log" 2>&1 &
+
+pkill -f "$HOME/clip-in.sh" 2>/dev/null
+nohup "$HOME/clip-in.sh" > "$HOME/clip-in.log" 2>&1 &
 
 chmod 1777 "$PREFIX/tmp"
 exec su -c 'sh /data/local/tmp/start_arch_sway.sh'
@@ -426,6 +481,7 @@ vulkaninfo --summary
 eglinfo -B
 xterm &                                 # runs through XWayland
 glxinfo -B
+wl-paste                               # prints the Android clipboard text
 
 # Confirm the fixed-heap settings on older driver builds.
 env | grep -E '^PANVK_KBASE_HEAP_(CHUNKS|RENEW_INTERVAL|RENEW_WORK)='
@@ -439,6 +495,10 @@ What to expect:
   renewal values as `0`. Newer driver builds have these behaviors by default,
   so the variables are optional there.
 - `xterm` opening confirms XWayland works.
+- After copying text in Android and waiting one or two seconds, `wl-paste`
+  prints that text. If it does not, open the Termux:API app and grant clipboard
+  access; Android may restrict reads while the companion app is in the
+  background.
 - `eglinfo` and `glxinfo` results inside nested sway are not verified. The
   compositor uses the pixman renderer, so Wayland and XWayland GL clients may
   not get hardware acceleration, or may fail. Report what you see rather than
@@ -466,89 +526,6 @@ replace the last line with:
 ```sh
 exec dbus-run-session openbox-session
 ```
-
-## 9. Set up Android to sway clipboard
-
-This is a one-way clipboard bridge from Android to sway. It uses the shared
-`/tmp` directory, which is the same as `$PREFIX/tmp` in Termux.
-
-### Start the Android clipboard bridge in Termux
-
-Install the Termux:API companion app and package:
-
-```sh
-pkg install termux-api
-
-cat > ~/clip-in.sh <<'EOF'
-#!/bin/sh
-last=""
-while sleep 1; do
-  c=$(termux-clipboard-get 2>/dev/null)
-  if [ -n "$c" ] && [ "$c" != "$last" ]; then
-    last=$c
-    printf '%s' "$c" > "$PREFIX/tmp/android-clip"
-  fi
-done
-EOF
-chmod 700 ~/clip-in.sh
-
-nohup ~/clip-in.sh > "$HOME/clip-in.log" 2>&1 &
-```
-
-To restart this bridge automatically with the desktop, add these lines to
-`~/arch-sway.sh` immediately before its final `exec su -c ...` line:
-
-```sh
-pkill -f "$HOME/clip-in.sh" 2>/dev/null
-nohup "$HOME/clip-in.sh" > "$HOME/clip-in.log" 2>&1 &
-```
-
-### Import the clipboard inside sway
-
-Install `wl-clipboard`, then create the Wayland-side bridge:
-
-```sh
-pacman -S --needed wl-clipboard
-mkdir -p ~/.local/bin
-
-cat > ~/.local/bin/clipin <<'EOF'
-#!/bin/sh
-last=""
-while sleep 1; do
-  [ -f /tmp/android-clip ] || continue
-  c=$(cat /tmp/android-clip)
-  if [ -n "$c" ] && [ "$c" != "$last" ]; then
-    last=$c
-    printf '%s' "$c" | wl-copy
-  fi
-done
-EOF
-chmod +x ~/.local/bin/clipin
-```
-
-Add it to sway's startup commands so it starts after `WAYLAND_DISPLAY` is
-available:
-
-```sh
-grep -qxF 'exec --no-startup-id ~/.local/bin/clipin' ~/.config/sway/config || \
-  printf '%s\n' 'exec --no-startup-id ~/.local/bin/clipin' >> ~/.config/sway/config
-```
-
-Restart sway, or start the bridge once without restarting:
-
-```sh
-nohup ~/.local/bin/clipin > "$HOME/clipin.log" 2>&1 &
-```
-
-Copy some text in Android, wait one or two seconds, then run this inside sway:
-
-```sh
-wl-paste
-```
-
-It should print the Android clipboard text. If `/tmp/android-clip` does not
-update, open the Termux:API app and grant clipboard access; Android may
-restrict clipboard reads while the companion app is in the background.
 
 ## Updates and rollback
 
