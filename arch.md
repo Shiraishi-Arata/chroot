@@ -548,10 +548,8 @@ chmod 700 ~/arch-sway.sh
 
 ### Native Wayland without an outer X server
 
-Install the Termux:X11 build that provides `MainActivity$NativeWayland`. When
-rebuilding it, initialize submodules recursively; the `wldroid` submodule is
-built and published to Maven Local before Termux:X11 compiles. Then copy
-`start_arch_native_wayland.sh` from this repository to
+Install the Termux:X11 build that provides `MainActivity$NativeWayland`, then
+copy `start_arch_native_wayland.sh` from this repository to
 `/data/local/tmp/start_arch_native_wayland.sh` and run:
 
 ```sh
