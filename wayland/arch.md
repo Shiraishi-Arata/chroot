@@ -346,15 +346,6 @@ EOF
 su -c 'chmod 700 /data/local/tmp/start_arch_native_wayland.sh'
 ```
 
-Start the complete session from Termux:
-
-```sh
-~/arch-wayland.sh
-```
-
-The Android app opens the native Wayland session. The launcher remains in the
-foreground while the compositor runs.
-
 ## 7. Create the Termux session launcher
 
 Create `~/arch-wayland.sh` as the normal Termux user. It starts PulseAudio,
@@ -408,6 +399,15 @@ chmod 700 ~/arch-wayland.sh
 
 The sink list printed by the launcher must include `AAudio_sink`. If startup
 fails, inspect `~/pulse.log`.
+
+Start the complete session from Termux:
+
+```sh
+~/arch-wayland.sh
+```
+
+The Android app opens the native Wayland session. The launcher remains in the
+foreground while the compositor runs.
 
 ## 8. Verify
 
