@@ -249,19 +249,16 @@ Stock wlroots 0.20 requires a DRM render node and matches it against the
 Vulkan device. Mali through `mali_kbase` exposes no DRM node, so renderer
 creation fails. Worse, Rockchip vendor kernels enable
 `CONFIG_DRM_IGNORE_IOTCL_PERMIT`, which turns the `AUTH_MAGIC` probe in
-`drmIsMaster()` into a kernel oops. Build wlroots from source with the patch
-in `patches/wlroots-nested-x11-no-drm-node.patch`:
+`drmIsMaster()` into a kernel oops. Install the prebuilt patched runtime from
+[Shiraishi-Arata/wlroots](https://github.com/Shiraishi-Arata/wlroots), whose
+`main` branch contains upstream 0.20.2 plus the required patch:
 
 ```sh
-pacman -S --needed meson ninja vulkan-headers git
-git clone --depth 1 --branch 0.20.2 https://gitlab.freedesktop.org/wlroots/wlroots.git
-cd wlroots
-git apply /path/to/wlroots-nested-x11-no-drm-node.patch
-meson setup build --prefix=/usr --buildtype=release -Dexamples=false
-ninja -C build
-ninja -C build install
+wget https://github.com/Shiraishi-Arata/wlroots/releases/download/nested-x11-no-drm-node-0.20.2/wlroots-0.20.2-nested-x11-no-drm-node_arch_aarch64.tar.gz -O /tmp/wlroots-nested.tar.gz
+printf '%s  %s\n' '23b983c3a57b2e71ae14e0c4f088d6e63d0fc961ba144b80f019267f7c419716' '/tmp/wlroots-nested.tar.gz' | sha256sum -c -
+tar -xzf /tmp/wlroots-nested.tar.gz -C /
 ldconfig
-cd ..
+rm /tmp/wlroots-nested.tar.gz
 ```
 
 The patch lets the Vulkan renderer pair PanVK with the Rockchip render node,
