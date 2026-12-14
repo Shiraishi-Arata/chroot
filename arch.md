@@ -48,7 +48,7 @@ pkg update
 pkg install x11-repo
 pkg install root-repo
 pkg install tur-repo
-pkg install termux-x11-nightly pulseaudio wget tar tsu virglrenderer virglrenderer-android termux-api
+pkg install termux-x11-nightly pulseaudio wget tar tsu virglrenderer virglrenderer-android
 ```
 
 ## 2. Download the archives
@@ -229,7 +229,8 @@ D-Bus daemon needs.
 
 ```sh
 pacman -S --needed sway swaybg xorg-xwayland foot wmenu ttf-dejavu \
-  vulkan-icd-loader vulkan-tools mesa-utils wayland-utils xterm xorg-xset
+  vulkan-icd-loader vulkan-tools mesa-utils wayland-utils xterm xorg-xset \
+  fcitx5 fcitx5-mozc noto-fonts-cjk noto-fonts-emoji
 command -v sway Xwayland foot
 ```
 
@@ -276,35 +277,50 @@ setcap -r /usr/bin/sway
 getcap /usr/bin/sway   # must print nothing
 ```
 
-### Set up clipboard import inside sway
+### Set up clipboard inside sway
 
-Install `wl-clipboard`, then switch to the desktop user so the bridge and its
-directories have the correct ownership:
+Install `xclip` and `wl-clipboard`, then switch to the desktop user so the
+bridge and its directories have the correct ownership:
 
 ```sh
-pacman -S --needed wl-clipboard
+pacman -S --needed xclip wl-clipboard
 su - arata
 
 mkdir -p ~/.local/bin
-cat > ~/.local/bin/clipin <<'EOF'
+cat > ~/.local/bin/clipbridge <<'EOF'
 #!/bin/sh
-last=""
-while sleep 1; do
-  [ -f /tmp/android-clip ] || continue
-  c=$(cat /tmp/android-clip)
-  if [ -n "$c" ] && [ "$c" != "$last" ]; then
-    last=$c
-    printf '%s' "$c" | wl-copy
+# Two-way bridge between Android (via Termux:X11's outer X11 server) and sway.
+tmp=$(mktemp -d)
+last_x="$tmp/last-x"; last_w="$tmp/last-w"
+: > "$last_x"; : > "$last_w"
+cleanup() { rm -rf "$tmp"; }
+trap cleanup INT TERM
+while true; do
+  if DISPLAY=:0 xclip -selection clipboard -o > "$tmp/x" 2>/dev/null; then
+    if ! cmp -s "$tmp/x" "$last_x" && ! cmp -s "$tmp/x" "$last_w"; then
+      cp "$tmp/x" "$last_x"; cp "$tmp/x" "$last_w"
+      printf '%s' "$x" | wl-copy < "$tmp/x"
+    fi
   fi
+  if wl-paste --no-newline > "$tmp/w" 2>/dev/null; then
+    if ! cmp -s "$tmp/w" "$last_w" && ! cmp -s "$tmp/w" "$last_x"; then
+      cp "$tmp/w" "$last_w"; cp "$tmp/w" "$last_x"
+      DISPLAY=:0 xclip -selection clipboard -i < "$tmp/w"
+    fi
+  fi
+  sleep 0.5
 done
 EOF
-chmod +x ~/.local/bin/clipin
+chmod +x ~/.local/bin/clipbridge
 
 exit
 ```
 
-The launcher in section 7 adds this bridge to sway's startup commands. `/tmp`
-inside the chroot is the same directory as `$PREFIX/tmp` in Termux.
+Termux:X11 already syncs the Android clipboard with the outer X11 server on
+`DISPLAY=:0`; this script only bridges that X11 selection to the Wayland
+clipboard inside sway. The launcher in section 7 starts the bridge from sway's
+config, so it runs inside the session with both `DISPLAY` and
+`WAYLAND_DISPLAY` available.
 
 ## 6. Install the custom PanVK/Zink stack
 
@@ -385,6 +401,12 @@ export PULSE_SERVER=127.0.0.1
 export XDG_SESSION_TYPE=wayland
 export XDG_CURRENT_DESKTOP=sway
 
+# Japanese input: Fcitx5 with Mozc handles conversion inside the container.
+export GTK_IM_MODULE=fcitx
+export QT_IM_MODULE=fcitx
+export XMODIFIERS=@im=fcitx
+export SDL_IM_MODULE=fcitx
+
 # sway runs nested in Termux:X11 with the Vulkan renderer on PanVK.
 export WLR_BACKENDS=x11
 export WLR_RENDERER=vulkan
@@ -418,9 +440,13 @@ if [ ! -f "$CFG" ]; then
   printf '%s\n' 'output X11-1 mode 1920x1080' >> "$CFG"
 fi
 
-# Start the Android-to-sway clipboard bridge after WAYLAND_DISPLAY is ready.
-grep -qxF 'exec --no-startup-id ~/.local/bin/clipin' "$CFG" || \
-  printf '%s\n' 'exec --no-startup-id ~/.local/bin/clipin' >> "$CFG"
+# Start the clipboard bridge between outer X11 and Wayland.
+grep -qxF 'exec --no-startup-id ~/.local/bin/clipbridge' "$CFG" || \
+  printf '%s\n' 'exec --no-startup-id ~/.local/bin/clipbridge' >> "$CFG"
+
+# Start Fcitx5 so Mozc handles Japanese input.
+grep -qxF 'exec --no-startup-id fcitx5 -d' "$CFG" || \
+  printf '%s\n' 'exec --no-startup-id fcitx5 -d' >> "$CFG"
 
 # Prevent X11 pointer acceleration from amplifying captured mouse movement.
 grep -qxF 'exec --no-startup-id xset m 0 0' "$CFG" || \
@@ -448,24 +474,6 @@ depends on `/etc/environment` (which Arch does not read for this kind of
 session).
 
 ### Termux-side launcher
-
-Install the Termux:API companion app, then create the Android clipboard
-producer as the normal Termux user:
-
-```sh
-cat > ~/clip-in.sh <<'EOF'
-#!/bin/sh
-last=""
-while sleep 1; do
-  c=$(termux-clipboard-get 2>/dev/null)
-  if [ -n "$c" ] && [ "$c" != "$last" ]; then
-    last=$c
-    printf '%s' "$c" > "$PREFIX/tmp/android-clip"
-  fi
-done
-EOF
-chmod 700 ~/clip-in.sh
-```
 
 Create `~/arch-sway.sh` as the normal Termux user:
 
@@ -495,17 +503,31 @@ fi
 am start --user 0 -n com.termux.x11/com.termux.x11.MainActivity >/dev/null 2>&1
 
 pulseaudio --daemonize=no --exit-idle-time=-1 \
+  --load='module-aaudio-sink sink_name=AAudio_sink' \
   --load='module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1' \
   > "$HOME/pulse.log" 2>&1 &
-
-pkill -f "$HOME/clip-in.sh" 2>/dev/null
-nohup "$HOME/clip-in.sh" > "$HOME/clip-in.log" 2>&1 &
 
 chmod 1777 "$PREFIX/tmp"
 exec su -c 'sh /data/local/tmp/start_arch_sway.sh'
 EOF
 chmod 700 ~/arch-sway.sh
 ```
+
+### Native Wayland without an outer X server
+
+Install the Termux:X11 build that provides `MainActivity$NativeWayland`, then
+copy `start_arch_native_wayland.sh` from this repository to
+`/data/local/tmp/start_arch_native_wayland.sh` and run:
+
+```sh
+su -c 'sh /data/local/tmp/start_arch_native_wayland.sh'
+```
+
+This starts the Android display/input backend, binds its `wayland-0` socket
+into `/tmp/wayland-android`, and starts nested sway with a private runtime
+directory, `WLR_BACKENDS=wayland`, `WLR_RENDERER=vulkan`, and PanVK. Sway
+creates its own Wayland socket for session clients. The launcher does not start
+`termux-x11` or use `DISPLAY=:0` as the outer display.
 
 ## 8. Start and verify
 
@@ -527,6 +549,26 @@ If the sway window does not fill the screen, edit `~/.config/sway/config` and
 set `output X11-1 mode WIDTHxHEIGHT` to your Termux:X11 display resolution,
 then reload with <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd>.
 
+### Japanese input
+
+Fcitx5 with Mozc starts automatically with the session. The default toggle is
+<kbd>Ctrl</kbd>+<kbd>Space</kbd>; type romaji (e.g. `nihongo`), then
+<kbd>Space</kbd> converts to kana/kanji and <kbd>Enter</kbd> commits. To change
+the trigger key or add more input methods, run `fcitx5-configtool` and set
+`Mozc` in the Input Method list.
+
+If <kbd>Ctrl</kbd>+<kbd>Space</kbd> does not switch to Mozc, verify Fcitx5 is
+running and the session has the input-module variables set:
+
+```sh
+pgrep -a fcitx5
+echo "$GTK_IM_MODULE $QT_IM_MODULE $XMODIFIERS"
+```
+
+Termux:X11's on-screen keyboard does not feed Android's IME into Wayland, so
+Mozc conversion happens inside the container regardless of the Android
+keyboard layout.
+
 In a `foot` terminal, logged in as `arata`, run:
 
 ```sh
@@ -536,9 +578,9 @@ eglinfo -B
 xterm &                                 # runs through XWayland
 xset q | grep -A2 'Pointer Control'
 pactl info | grep -E 'Server Name|Default Sink'
-pactl get-sink-mute OpenSL_ES_sink
+pactl get-sink-mute AAudio_sink
 speaker-test -c 2 -r 44100 -t sine -f 440 -l 1  # plays a short test tone
-wl-paste                               # prints the Android clipboard text
+DISPLAY=:0 xclip -selection clipboard -o  # prints the Android clipboard text
 
 # Confirm the fixed-heap settings on older driver builds.
 env | grep -E '^PANVK_KBASE_HEAP_(CHUNKS|RENEW_INTERVAL|RENEW_WORK)='
@@ -568,12 +610,12 @@ What to expect:
 - `xset q` reports `acceleration: 0/1` and `threshold: 0`, so X11 does not
   amplify captured mouse movement.
 - `pactl info` connects to the Termux PulseAudio server and reports
-  `Default Sink: OpenSL_ES_sink`; `pactl get-sink-mute` reports `Mute: no`.
-  `speaker-test` plays audio through ALSA into the same PulseAudio server.
-- After copying text in Android and waiting one or two seconds, `wl-paste`
-  prints that text. If it does not, open the Termux:API app and grant clipboard
-  access; Android may restrict reads while the companion app is in the
-  background.
+  `Default Sink: AAudio_sink`; `pactl get-sink-mute AAudio_sink` reports
+  `Mute: no`. `speaker-test` plays audio through ALSA into the same PulseAudio
+  server.
+- `DISPLAY=:0 xclip -selection clipboard -o` prints text copied on Android.
+  Copying inside sway sends that text back to Android through the same bridge;
+  paste in any Android app to confirm.
 - `eglinfo` and `glxinfo` inside nested sway may use llvmpipe or fail to find
   an FBConfig: those are XWayland/EGL paths. Wayland clients are the
   accelerated path - `glmark2-wayland` must report
