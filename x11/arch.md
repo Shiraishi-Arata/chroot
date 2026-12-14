@@ -549,19 +549,8 @@ chmod 700 ~/arch-sway.sh
 
 ### Native Wayland without an outer X server
 
-Install the Termux:X11 build that provides `MainActivity$NativeWayland`, then
-copy `start_arch_native_wayland.sh` from this repository to
-`/data/local/tmp/start_arch_native_wayland.sh` and run:
-
-```sh
-su -c 'sh /data/local/tmp/start_arch_native_wayland.sh'
-```
-
-This starts the Android display/input backend, binds its `wayland-0` socket
-into `/tmp/wayland-android`, and starts nested sway with a private runtime
-directory, `WLR_BACKENDS=wayland`, `WLR_RENDERER=vulkan`, and PanVK. Sway
-creates its own Wayland socket for session clients. The launcher does not start
-`termux-x11` or use `DISPLAY=:0` as the outer display.
+See the self-contained [Arch native Wayland guide](../wayland/arch.md). It
+contains the complete launcher inline; no repository shell script is needed.
 
 ## 8. Start and verify
 

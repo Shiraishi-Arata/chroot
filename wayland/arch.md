@@ -1,0 +1,516 @@
+# Arch Linux ARM with native Wayland and PanVK on Android
+
+This guide installs Arch Linux ARM in a chroot and connects a Wayland desktop
+to the custom Android `MainActivity$NativeWayland` backend. No outer X server
+is used. Sway is this guide's example compositor; the backend itself is not
+specific to Arch, Sway, or a particular desktop. Other distributions can use
+the same Android socket with their own compositor and launch instructions.
+
+The PanVK package targets Arch Linux ARM on AArch64 and was tested on
+Mali-G610 MC4. Other Mali models and Android kernels are not guaranteed.
+
+## Requirements
+
+- A rooted ARM64 Android device with Magisk or KernelSU.
+- At least 8 GB free in `/data`.
+- BusyBox at `/system/xbin/bb` with `mount` and `tar` support.
+- Termux from F-Droid or its GitHub releases.
+- Root access granted to Termux.
+- The custom Termux:X11 APK with `MainActivity$NativeWayland`. Open the
+  [build workflow](https://github.com/Shiraishi-Arata/termux-x11/actions/workflows/debug_build.yml),
+  select the latest successful run, download `termux-x11-universal-debug`,
+  unzip it, and install `termux-x11-universal-debug.apk`. If Android reports a
+  signature conflict with the stock app, uninstall the stock app first; that
+  removes its settings.
+
+## 1. Prepare Termux and download the archives
+
+Run as the normal Termux user:
+
+```sh
+pkg update
+pkg install root-repo
+pkg install pulseaudio pulseaudio-utils wget tar tsu
+mkdir -p ~/chroot-setup
+cd ~/chroot-setup
+wget https://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
+wget https://github.com/Shiraishi-Arata/chroot/releases/download/panvk/panvk-chromium_arch_aarch64.tar.gz
+```
+
+The `termux-x11-nightly` package and an outer X server are not required.
+
+## 2. Extract Arch Linux ARM
+
+The chroot path is `/data/local/tmp/chrootArch`. Back up an existing chroot
+before reinstalling; do not extract over a running desktop.
+
+```sh
+su -c 'mkdir -p /data/local/tmp/chrootArch'
+su -c '/system/xbin/bb tar -xpzf /data/data/com.termux/files/home/chroot-setup/ArchLinuxARM-aarch64-latest.tar.gz -C /data/local/tmp/chrootArch'
+su -c 'test -x /data/local/tmp/chrootArch/usr/bin/bash'
+su -c 'cat /data/local/tmp/chrootArch/etc/os-release'
+su -c 'cp /data/data/com.termux/files/home/chroot-setup/panvk-chromium_arch_aarch64.tar.gz /data/local/tmp/chrootArch/root/'
+```
+
+If BusyBox cannot read the Arch archive, install `bsdtar` in Termux and use:
+
+```sh
+su -c 'LD_LIBRARY_PATH=/data/data/com.termux/files/usr/lib /data/data/com.termux/files/usr/bin/bsdtar -xpf /data/data/com.termux/files/home/chroot-setup/ArchLinuxARM-aarch64-latest.tar.gz -C /data/local/tmp/chrootArch'
+```
+
+## 3. Create the root-shell launcher
+
+This launcher is included here in full; no repository script is needed.
+
+```sh
+su -c 'cat > /data/local/tmp/arch_shell.sh' <<'EOF'
+#!/system/bin/sh
+set -eu
+CH=/data/local/tmp/chrootArch
+TTMP=/data/data/com.termux/files/usr/tmp
+BB=/system/xbin/bb
+ism() { grep -q " $1 " /proc/mounts; }
+
+ism "$CH/dev"     || "$BB" mount --bind /dev "$CH/dev"
+ism "$CH/dev/pts" || "$BB" mount -t devpts devpts "$CH/dev/pts"
+ism "$CH/proc"    || "$BB" mount -t proc proc "$CH/proc"
+ism "$CH/sys"     || "$BB" mount --bind /sys "$CH/sys"
+mkdir -p "$CH/dev/shm"
+ism "$CH/dev/shm" || "$BB" mount -t tmpfs -o size=2G,mode=1777 tmpfs "$CH/dev/shm"
+mkdir -p "$CH/sdcard"
+ism "$CH/sdcard"  || "$BB" mount --bind /sdcard "$CH/sdcard"
+mkdir -p "$CH/tmp"
+ism "$CH/tmp"     || "$BB" mount --bind "$TTMP" "$CH/tmp"
+chmod 1777 "$CH/tmp"
+
+rm -f "$CH/etc/resolv.conf"
+printf '%s\n' 'nameserver 1.1.1.1' > "$CH/etc/resolv.conf"
+
+exec "$BB" chroot "$CH" /usr/bin/env -i HOME=/root TERM="$TERM" \
+  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+  /bin/bash -l
+EOF
+su -c 'chmod 700 /data/local/tmp/arch_shell.sh'
+```
+
+Enter Arch:
+
+```sh
+su -c 'sh /data/local/tmp/arch_shell.sh'
+```
+
+Sections 4–6 run inside Arch as root.
+
+## 4. Configure Arch
+
+### Networking and pacman
+
+```sh
+getent group aid_inet >/dev/null || groupadd -g 3003 aid_inet
+getent group aid_net_raw >/dev/null || groupadd -g 3004 aid_net_raw
+getent passwd alpm >/dev/null && usermod -g aid_inet alpm
+
+grep -q '^DisableSandbox' /etc/pacman.conf \
+  || sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf
+sed -i 's/^CheckSpace/#CheckSpace/' /etc/pacman.conf
+pacman-key --init
+pacman-key --populate archlinuxarm
+pacman -Syu
+```
+
+`DisableSandbox` avoids Android incompatibilities in pacman's download
+sandbox. With `CheckSpace` disabled, check free space from Termux with
+`df -h /data` before large installs.
+
+### Base packages, locale, and user
+
+```sh
+pacman -S --needed sudo nano wget dbus libpulse pulseaudio-alsa alsa-utils \
+  wl-clipboard wayland-utils vulkan-icd-loader vulkan-tools mesa-utils
+sed -i 's/^#\s*en_US\.UTF-8/en_US.UTF-8/' /etc/locale.gen
+locale-gen
+printf '%s\n' 'LANG=en_US.UTF-8' > /etc/locale.conf
+ln -sf /usr/share/zoneinfo/UTC /etc/localtime
+
+passwd
+userdel -r alarm
+useradd -m -G wheel,audio,video,aid_inet,aid_net_raw -s /bin/bash arata
+passwd arata
+printf '%s\n' '%wheel ALL=(ALL:ALL) ALL' > /etc/sudoers.d/10-wheel
+chmod 440 /etc/sudoers.d/10-wheel
+
+systemd-sysusers
+[ "$(wc -c < /etc/machine-id 2>/dev/null || echo 0)" -ge 32 ] \
+  || dbus-uuidgen > /etc/machine-id
+```
+
+The inline desktop launcher below uses `arata`. Change both this user step
+and `USERNAME=arata` in that launcher if you use another name.
+
+### Wayland compositor and input-method packages
+
+Sway is only the example used by this Arch guide:
+
+```sh
+pacman -S --needed sway swaybg foot wmenu ttf-dejavu \
+  fcitx5 fcitx5-mozc noto-fonts-cjk noto-fonts-emoji
+command -v sway foot
+```
+
+Do not install `vulkan-panfrost`; its files can collide with the custom PanVK
+package. If pacman asks for a Vulkan provider, `vulkan-swrast` can remain as a
+fallback because the launcher selects PanVK explicitly.
+
+### Patched wlroots
+
+Stock wlroots 0.20 expects a DRM render node matching the Vulkan device. Mali
+through `mali_kbase` exposes none, and Rockchip vendor kernels can turn the
+`AUTH_MAGIC` probe into a kernel oops. Build the patched runtime from
+[Shiraishi-Arata/wlroots](https://github.com/Shiraishi-Arata/wlroots). Its
+`main` branch contains upstream 0.20.2 plus the required fixes:
+
+```sh
+pacman -S --needed meson ninja vulkan-headers git
+git clone --depth 1 --branch main https://github.com/Shiraishi-Arata/wlroots.git /tmp/wlroots-nested
+meson setup /tmp/wlroots-nested/build /tmp/wlroots-nested --prefix=/usr --buildtype=release -Dexamples=false
+ninja -C /tmp/wlroots-nested/build
+ninja -C /tmp/wlroots-nested/build install
+ldconfig
+```
+
+To update later, run `git -C /tmp/wlroots-nested pull --ff-only`, then repeat
+the last three commands.
+
+### DRM authentication shim
+
+Create the shim source at a fixed path, compile it, and remove sway's file
+capability so the dynamic loader honors `LD_PRELOAD`:
+
+```sh
+cat > /tmp/drm_auth_shim.c <<'EOF'
+#define _GNU_SOURCE
+#include <execinfo.h>
+#include <errno.h>
+#include <stdio.h>
+#include <unistd.h>
+
+__attribute__((constructor))
+static void shim_loaded(void) {
+    FILE *f = fopen("/tmp/shim.log", "a");
+    if (f != NULL) {
+        fprintf(f, "SHIM LOADED pid=%d\n", (int)getpid());
+        fflush(f);
+        fsync(fileno(f));
+        fclose(f);
+    }
+}
+
+int drmAuthMagic(int fd, unsigned int magic);
+int drmAuthMagic(int fd, unsigned int magic) {
+    void *bt[32];
+    int n = backtrace(bt, 32);
+    FILE *f = fopen("/tmp/shim.log", "a");
+    if (f != NULL) {
+        fprintf(f, "SHIM drmAuthMagic(fd=%d, magic=%u)\n", fd, magic);
+        fflush(f);
+        backtrace_symbols_fd(bt, n, fileno(f));
+        fsync(fileno(f));
+        fclose(f);
+    }
+    if (magic == 0)
+        return -EACCES;
+    return 0;
+}
+EOF
+gcc -shared -fPIC -O2 -o /usr/local/lib/libdrm_auth_shim.so /tmp/drm_auth_shim.c -ldl
+rm /tmp/drm_auth_shim.c
+setcap -r /usr/bin/sway
+getcap /usr/bin/sway
+```
+
+`getcap` must print nothing.
+
+## 5. Install PanVK
+
+Still inside Arch as root:
+
+```sh
+cd /root
+tar -xzf panvk-chromium_arch_aarch64.tar.gz -C /
+ldconfig
+exit
+```
+
+The archive installs PanVK under `/usr/lib` and its ICD manifest under
+`/usr/share/vulkan/icd.d/`. Keep `/root/panvk-chromium_arch_aarch64.tar.gz`
+for reinstallation after a Mesa upgrade.
+
+## 6. Install the native Wayland launcher
+
+This is the complete launcher. It starts the Android display/input backend,
+binds its Wayland socket into the chroot, and starts Sway with PanVK. There is
+no repository shell-script dependency.
+
+```sh
+su -c 'cat > /data/local/tmp/start_arch_native_wayland.sh' <<'EOF'
+#!/system/bin/sh
+set -eu
+CH=/data/local/tmp/chrootArch
+TTMP=/data/data/com.termux/files/usr/tmp
+BB=/system/xbin/bb
+USERNAME=arata
+PACKAGE=com.termux.x11
+ACTIVITY=com.termux.x11.MainActivity\$NativeWayland
+HOST_RUNTIME=/data/data/$PACKAGE/cache/wayland-runtime
+GUEST_RUNTIME=$CH/tmp/wayland-android
+ism() { grep -q " $1 " /proc/mounts; }
+
+mkdir -p "$HOST_RUNTIME"
+rm -f "$HOST_RUNTIME/wayland-0" "$HOST_RUNTIME/wayland-0.lock"
+am start --user 0 -n "$PACKAGE/$ACTIVITY" >/dev/null
+
+ism "$CH/dev"     || "$BB" mount --bind /dev "$CH/dev"
+ism "$CH/dev/pts" || "$BB" mount -t devpts devpts "$CH/dev/pts"
+ism "$CH/proc"    || "$BB" mount -t proc proc "$CH/proc"
+ism "$CH/sys"     || "$BB" mount --bind /sys "$CH/sys"
+mkdir -p "$CH/dev/shm"
+ism "$CH/dev/shm" || "$BB" mount -t tmpfs -o size=256M,mode=1777 tmpfs "$CH/dev/shm"
+mkdir -p "$CH/sdcard"
+ism "$CH/sdcard"  || "$BB" mount --bind /sdcard "$CH/sdcard"
+ism "$CH/tmp"     || "$BB" mount --bind "$TTMP" "$CH/tmp"
+chmod 1777 "$CH/tmp"
+
+count=0
+while [ ! -S "$HOST_RUNTIME/wayland-0" ]; do
+  count=$((count + 1))
+  if [ "$count" -gt 100 ]; then
+    printf '%s\n' 'Android Wayland socket did not appear; inspect logcat.' >&2
+    exit 1
+  fi
+  sleep 0.1
+done
+
+mkdir -p "$GUEST_RUNTIME"
+ism "$GUEST_RUNTIME" || "$BB" mount --bind "$HOST_RUNTIME" "$GUEST_RUNTIME"
+chmod 711 "$HOST_RUNTIME"
+chmod 666 "$HOST_RUNTIME/wayland-0"
+
+rm -f "$CH/etc/resolv.conf"
+printf '%s\n' 'nameserver 1.1.1.1' > "$CH/etc/resolv.conf"
+
+"$BB" chroot "$CH" /bin/sh -c '
+  export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  [ "$(wc -c < /etc/machine-id 2>/dev/null || echo 0)" -ge 32 ] \
+    || dbus-uuidgen > /etc/machine-id
+  rm -f /run/dbus/pid /var/run/dbus/pid
+  mkdir -p /run/dbus
+  dbus-daemon --system --fork'
+
+S=$CH/home/$USERNAME/.start_native_wayland.sh
+cat > "$S" <<'SWAY_EOF'
+#!/bin/sh
+set -eu
+XDG_RUNTIME_DIR="/tmp/runtime-$(id -u)"
+export XDG_RUNTIME_DIR
+rm -rf "$XDG_RUNTIME_DIR/dbus-1"
+mkdir -p "$XDG_RUNTIME_DIR"
+chmod 700 "$XDG_RUNTIME_DIR"
+export WAYLAND_DISPLAY=/tmp/wayland-android/wayland-0
+export PULSE_SERVER=tcp:127.0.0.1:4713
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=sway
+unset DISPLAY
+
+export WLR_BACKENDS=wayland
+export WLR_RENDERER=vulkan
+export WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128
+export WLR_NO_HARDWARE_CURSORS=1
+export LD_PRELOAD=/usr/local/lib/libdrm_auth_shim.so
+
+unset LIBGL_ALWAYS_SOFTWARE LIBGL_KOPPER_DISABLE
+unset MESA_GL_VERSION_OVERRIDE MESA_GLSL_VERSION_OVERRIDE
+export MESA_LOADER_DRIVER_OVERRIDE=zink
+export GALLIUM_DRIVER=zink
+export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/panfrost_icd.aarch64.json
+export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
+export PANVK_KBASE_HEAP_CHUNKS=400,400
+export PANVK_KBASE_HEAP_RENEW_INTERVAL=0
+export PANVK_KBASE_HEAP_RENEW_WORK=0
+
+exec dbus-run-session sway
+SWAY_EOF
+chmod 700 "$S"
+"$BB" chroot "$CH" /bin/chown "$USERNAME:$USERNAME" "/home/$USERNAME/.start_native_wayland.sh"
+exec "$BB" chroot "$CH" /bin/su - "$USERNAME" -c "/home/$USERNAME/.start_native_wayland.sh"
+EOF
+su -c 'chmod 700 /data/local/tmp/start_arch_native_wayland.sh'
+```
+
+Start the complete session from Termux:
+
+```sh
+~/arch-wayland.sh
+```
+
+The Android app opens the native Wayland session. The launcher remains in the
+foreground while the compositor runs.
+
+## 7. Create the Termux session launcher
+
+Create `~/arch-wayland.sh` as the normal Termux user. It starts PulseAudio,
+verifies the AAudio sink, and then starts the native Wayland session:
+
+```sh
+cat > ~/arch-wayland.sh <<'EOF'
+#!/bin/bash
+set -eu
+export PULSE_SERVER=tcp:127.0.0.1:4713
+export PULSE_RUNTIME_PATH="$PREFIX/tmp/pulse-runtime"
+mkdir -p "$HOME/.config/pulse" "$PULSE_RUNTIME_PATH"
+chmod 700 "$PULSE_RUNTIME_PATH"
+cat > "$HOME/.config/pulse/android.pa" <<'PULSE_EOF'
+load-module module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1
+load-module module-aaudio-sink sink_name=AAudio_sink
+set-default-sink AAudio_sink
+PULSE_EOF
+
+pkill -x pulseaudio 2>/dev/null || true
+rm -rf "$PULSE_RUNTIME_PATH"
+mkdir -p "$PULSE_RUNTIME_PATH"
+chmod 700 "$PULSE_RUNTIME_PATH"
+pulseaudio --daemonize=no --exit-idle-time=-1 \
+  --file="$HOME/.config/pulse/android.pa" > "$HOME/pulse.log" 2>&1 &
+PULSEPID=$!
+
+audio_ready=0
+for _ in $(seq 1 40); do
+  if pactl info >/dev/null 2>&1 && \
+     pactl list short sinks 2>/dev/null | grep -q 'AAudio_sink'; then
+    audio_ready=1
+    break
+  fi
+  kill -0 "$PULSEPID" 2>/dev/null || break
+  sleep 0.25
+done
+if [ "$audio_ready" -ne 1 ]; then
+  printf '%s\n' 'PulseAudio/AAudio failed; inspect ~/pulse.log' >&2
+  exit 1
+fi
+
+pactl info
+pactl list short sinks
+chmod 1777 "$PREFIX/tmp"
+su -c 'am force-stop com.termux.x11'
+exec su -c 'sh /data/local/tmp/start_arch_native_wayland.sh'
+EOF
+chmod 700 ~/arch-wayland.sh
+```
+
+The sink list printed by the launcher must include `AAudio_sink`. If startup
+fails, inspect `~/pulse.log`.
+
+## 8. Verify
+
+Inside a `foot` terminal in the desktop:
+
+```sh
+printf 'WAYLAND_DISPLAY=%s\n' "$WAYLAND_DISPLAY"
+test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+vulkaninfo --summary
+pactl info | grep -E 'Server Name|Default Sink'
+pactl list short sinks
+paplay /usr/share/sounds/freedesktop/stereo/complete.oga
+```
+
+Expected results:
+
+- `WAYLAND_DISPLAY` names Sway's own socket, not an X11 display.
+- `vulkaninfo --summary` lists the Mali device, not llvmpipe.
+- PulseAudio connects to `tcp:127.0.0.1:4713` and lists `AAudio_sink`.
+- The audio command exits successfully and plays through Android.
+
+If `glmark2` is packaged for your mirror, install it and test the Wayland
+path directly:
+
+```sh
+pacman -S --needed glmark2
+glmark2-wayland
+```
+
+`glmark2-wayland` must report the Zink/PanVK renderer. No `DISPLAY=:0`,
+`glxinfo`, or outer-X11 test is part of this guide.
+
+## Updates and troubleshooting
+
+### Reinstall PanVK after a Mesa upgrade
+
+From the Arch root shell:
+
+```sh
+cd /root
+tar -xzf panvk-chromium_arch_aarch64.tar.gz -C /
+ldconfig
+```
+
+To return to distribution Mesa:
+
+```sh
+pacman -S mesa libglvnd
+pacman -Qkk mesa
+```
+
+Start a new session after either operation.
+
+### The Android socket does not appear
+
+From Termux, inspect the runtime directory and Android logs:
+
+```sh
+su -c 'ls -l /data/data/com.termux.x11/cache/wayland-runtime'
+su -c 'logcat -d -t 300'
+```
+
+Confirm the custom `MainActivity$NativeWayland` APK is installed. The stock
+X11-only app does not create this socket.
+
+### Sway cannot connect to the Android display
+
+Stop the app and remove its stale socket before restarting the launcher:
+
+```sh
+su -c 'am force-stop com.termux.x11'
+su -c 'rm -f /data/data/com.termux.x11/cache/wayland-runtime/wayland-0 /data/data/com.termux.x11/cache/wayland-runtime/wayland-0.lock'
+su -c 'sh /data/local/tmp/start_arch_native_wayland.sh'
+```
+
+The launcher already performs this socket cleanup on every normal start.
+
+### Rendering falls back to software
+
+Check the session environment:
+
+```sh
+env | grep -E 'WLR_|GALLIUM_DRIVER|MESA_LOADER_DRIVER_OVERRIDE|VK_DRIVER_FILES|LIBGL_ALWAYS_SOFTWARE'
+```
+
+Required values include `WLR_BACKENDS=wayland`, `WLR_RENDERER=vulkan`,
+`GALLIUM_DRIVER=zink`, and the PanVK ICD path. `LIBGL_ALWAYS_SOFTWARE` must be
+unset. Rebuild and reinstall the patched wlroots from section 4 if renderer
+creation fails.
+
+### DNS or D-Bus fails
+
+The launcher writes `nameserver 1.1.1.1` to `/etc/resolv.conf` and creates a
+machine ID when needed. To repair the machine ID manually as Arch root:
+
+```sh
+dbus-uuidgen > /etc/machine-id
+systemd-sysusers
+```
+
+## Sources
+
+- Native Android backend: <https://github.com/Shiraishi-Arata/termux-x11>
+- Patched wlroots source: <https://github.com/Shiraishi-Arata/wlroots>
+- PanVK source: <https://github.com/Shiraishi-Arata/mesa-for-android-container/tree/custom/panvk-chromium>
+- PanVK archive: <https://github.com/Shiraishi-Arata/chroot/releases/download/panvk/panvk-chromium_arch_aarch64.tar.gz>
