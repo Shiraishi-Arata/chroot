@@ -64,7 +64,7 @@ chmod 700 "$XDG_RUNTIME_DIR"
 # This absolute socket belongs to the Android backend. Sway creates its own
 # wayland-0 socket in the private runtime directory for session clients.
 export WAYLAND_DISPLAY=/tmp/wayland-android/wayland-0
-export PULSE_SERVER=127.0.0.1
+export PULSE_SERVER=tcp:127.0.0.1:4713
 export XDG_SESSION_TYPE=wayland
 export XDG_CURRENT_DESKTOP=sway
 unset DISPLAY

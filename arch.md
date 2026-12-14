@@ -48,7 +48,7 @@ pkg update
 pkg install x11-repo
 pkg install root-repo
 pkg install tur-repo
-pkg install termux-x11-nightly pulseaudio wget tar tsu virglrenderer virglrenderer-android
+pkg install termux-x11-nightly pulseaudio pulseaudio-utils wget tar tsu virglrenderer virglrenderer-android
 ```
 
 ## 2. Download the archives
@@ -397,7 +397,7 @@ chmod 700 "$XDG_RUNTIME_DIR"
 # DISPLAY=:0 is the Termux:X11 server that sway's X11 backend draws into.
 # Once sway starts, it exports its own XWayland display to its children.
 export DISPLAY=:0
-export PULSE_SERVER=127.0.0.1
+export PULSE_SERVER=tcp:127.0.0.1:4713
 export XDG_SESSION_TYPE=wayland
 export XDG_CURRENT_DESKTOP=sway
 
@@ -515,8 +515,10 @@ chmod 700 ~/arch-sway.sh
 
 ### Native Wayland without an outer X server
 
-Install the Termux:X11 build that provides `MainActivity$NativeWayland`, then
-copy `start_arch_native_wayland.sh` from this repository to
+Install the Termux:X11 build that provides `MainActivity$NativeWayland`. When
+rebuilding it, clone `https://github.com/Shiraishi-Arata/wldroid.git` beside the
+Termux:X11 checkout; its `settings.gradle` includes that fork from `../wldroid`.
+Then copy `start_arch_native_wayland.sh` from this repository to
 `/data/local/tmp/start_arch_native_wayland.sh` and run:
 
 ```sh
