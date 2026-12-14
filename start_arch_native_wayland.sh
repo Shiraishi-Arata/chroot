@@ -11,6 +11,8 @@ HOST_RUNTIME=/data/data/$PACKAGE/cache/wayland-runtime
 GUEST_RUNTIME=$CH/tmp/wayland-android
 ism() { grep -q " $1 " /proc/mounts; }
 
+mkdir -p "$HOST_RUNTIME"
+rm -f "$HOST_RUNTIME/wayland-0" "$HOST_RUNTIME/wayland-0.lock"
 am start --user 0 -n "$PACKAGE/$ACTIVITY" >/dev/null
 
 ism "$CH/dev"     || "$BB" mount --bind /dev "$CH/dev"
