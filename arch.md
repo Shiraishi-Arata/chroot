@@ -269,7 +269,9 @@ Install the small `drmAuthMagic()` shim as a safety net and remove sway's
 `LD_PRELOAD`:
 
 ```sh
-gcc -shared -fPIC -O2 -o /usr/local/lib/libdrm_auth_shim.so /path/to/drm_auth_shim.c -ldl
+wget https://raw.githubusercontent.com/Shiraishi-Arata/chroot/main/patches/drm_auth_shim.c -O /tmp/drm_auth_shim.c
+gcc -shared -fPIC -O2 -o /usr/local/lib/libdrm_auth_shim.so /tmp/drm_auth_shim.c -ldl
+rm /tmp/drm_auth_shim.c
 setcap -r /usr/bin/sway
 getcap /usr/bin/sway   # must print nothing
 ```
