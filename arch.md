@@ -174,13 +174,13 @@ otherwise overwrite part of the custom stack.
 ### Base packages
 
 ```sh
-pacman -S --needed sudo nano wget dbus libpulse pulseaudio-alsa alsa-utils xdg-utils
+pacman -S --needed sudo nano wget dbus libpulse pulseaudio-alsa alsa-utils xclip xdg-utils
 ```
 
 The Termux PulseAudio server owns audio playback. Arch needs only the client
 libraries; `pulseaudio-alsa` also routes ALSA-only applications through that
-server. The session launcher exports `PULSE_SERVER=127.0.0.1`, so do not start
-another PulseAudio daemon inside Arch.
+server. The session launcher exports `PULSE_SERVER=tcp:127.0.0.1:4713`, so do
+not start another PulseAudio daemon inside Arch.
 
 ### Locale
 
@@ -280,10 +280,11 @@ getcap /usr/bin/sway   # must print nothing
 ### Set up clipboard inside sway
 
 Install `xclip` and `wl-clipboard`, then switch to the desktop user so the
-bridge and its directories have the correct ownership:
+bridge and its directories have the correct ownership. `xclip` is installed
+with the base packages above, so only `wl-clipboard` is needed here:
 
 ```sh
-pacman -S --needed xclip wl-clipboard
+pacman -S --needed wl-clipboard
 su - arata
 
 mkdir -p ~/.local/bin
@@ -296,10 +297,10 @@ last_x="$tmp/last-x"; last_w="$tmp/last-w"
 cleanup() { rm -rf "$tmp"; }
 trap cleanup INT TERM
 while true; do
-  if DISPLAY=:0 xclip -selection clipboard -o > "$tmp/x" 2>/dev/null; then
+  if DISPLAY=:0 xclip -selection clipboard -target UTF8_STRING -out > "$tmp/x" 2>/dev/null; then
     if ! cmp -s "$tmp/x" "$last_x" && ! cmp -s "$tmp/x" "$last_w"; then
       cp "$tmp/x" "$last_x"; cp "$tmp/x" "$last_w"
-      printf '%s' "$x" | wl-copy < "$tmp/x"
+      wl-copy < "$tmp/x"
     fi
   fi
   if wl-paste --no-newline > "$tmp/w" 2>/dev/null; then
@@ -320,7 +321,8 @@ Termux:X11 already syncs the Android clipboard with the outer X11 server on
 `DISPLAY=:0`; this script only bridges that X11 selection to the Wayland
 clipboard inside sway. The launcher in section 7 starts the bridge from sway's
 config, so it runs inside the session with both `DISPLAY` and
-`WAYLAND_DISPLAY` available.
+`WAYLAND_DISPLAY` available. `xclip` must request `UTF8_STRING` explicitly:
+the Android clipboard may not offer the legacy `STRING` target.
 
 ## 6. Install the custom PanVK/Zink stack
 
@@ -502,10 +504,41 @@ if ! kill -0 "$X11PID" 2>/dev/null || [ ! -S "$PREFIX/tmp/.X11-unix/X0" ]; then
 fi
 am start --user 0 -n com.termux.x11/com.termux.x11.MainActivity >/dev/null 2>&1
 
-pulseaudio --daemonize=no --exit-idle-time=-1 \
-  --load='module-aaudio-sink sink_name=AAudio_sink' \
-  --load='module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1' \
+# PulseAudio runs in Termux and uses Android's AAudio output. The chroot
+# connects to it over TCP; a Unix socket would not be visible in the chroot.
+export PULSE_SERVER=tcp:127.0.0.1:4713
+export PULSE_RUNTIME_PATH="$PREFIX/tmp/pulse-runtime"
+PULSE_CONFIG="$HOME/.config/pulse/android.pa"
+mkdir -p "$(dirname "$PULSE_CONFIG")" "$PULSE_RUNTIME_PATH"
+chmod 700 "$PULSE_RUNTIME_PATH"
+cat > "$PULSE_CONFIG" <<'PULSE_EOF'
+load-module module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1
+load-module module-aaudio-sink sink_name=AAudio_sink
+set-default-sink AAudio_sink
+PULSE_EOF
+
+pkill -x pulseaudio 2>/dev/null || true
+rm -rf "$PULSE_RUNTIME_PATH"
+mkdir -p "$PULSE_RUNTIME_PATH"
+chmod 700 "$PULSE_RUNTIME_PATH"
+pulseaudio --daemonize=no --exit-idle-time=-1 --file="$PULSE_CONFIG" \
   > "$HOME/pulse.log" 2>&1 &
+PULSEPID=$!
+
+audio_ready=0
+for _ in $(seq 1 40); do
+  if pactl info >/dev/null 2>&1 && \
+     pactl list short sinks 2>/dev/null | grep -q 'AAudio_sink'; then
+    audio_ready=1
+    break
+  fi
+  kill -0 "$PULSEPID" 2>/dev/null || break
+  sleep 0.25
+done
+if [ "$audio_ready" -ne 1 ]; then
+  printf '%s\n' 'PulseAudio/AAudio failed; inspect ~/pulse.log' >&2
+  exit 1
+fi
 
 chmod 1777 "$PREFIX/tmp"
 exec su -c 'sh /data/local/tmp/start_arch_sway.sh'
@@ -580,9 +613,10 @@ eglinfo -B
 xterm &                                 # runs through XWayland
 xset q | grep -A2 'Pointer Control'
 pactl info | grep -E 'Server Name|Default Sink'
+pactl list short sinks
 pactl get-sink-mute AAudio_sink
-speaker-test -c 2 -r 44100 -t sine -f 440 -l 1  # plays a short test tone
-DISPLAY=:0 xclip -selection clipboard -o  # prints the Android clipboard text
+paplay /usr/share/sounds/freedesktop/stereo/complete.oga
+DISPLAY=:0 xclip -selection clipboard -target UTF8_STRING -out  # Android clipboard
 
 # Confirm the fixed-heap settings on older driver builds.
 env | grep -E '^PANVK_KBASE_HEAP_(CHUNKS|RENEW_INTERVAL|RENEW_WORK)='
@@ -611,13 +645,13 @@ What to expect:
 - `xterm` opening confirms XWayland works.
 - `xset q` reports `acceleration: 0/1` and `threshold: 0`, so X11 does not
   amplify captured mouse movement.
-- `pactl info` connects to the Termux PulseAudio server and reports
-  `Default Sink: AAudio_sink`; `pactl get-sink-mute AAudio_sink` reports
-  `Mute: no`. `speaker-test` plays audio through ALSA into the same PulseAudio
-  server.
-- `DISPLAY=:0 xclip -selection clipboard -o` prints text copied on Android.
-  Copying inside sway sends that text back to Android through the same bridge;
-  paste in any Android app to confirm.
+- `pactl info` connects to `tcp:127.0.0.1:4713` and reports
+  `Default Sink: AAudio_sink`; `pactl list short sinks` must list
+  `AAudio_sink`, and `pactl get-sink-mute AAudio_sink` reports `Mute: no`.
+  `paplay` must exit successfully and produce Android audio.
+- `DISPLAY=:0 xclip -selection clipboard -target UTF8_STRING -out` prints text
+  copied on Android. Copying inside sway sends that text back to Android
+  through the same bridge; paste in any Android app to confirm.
 - `eglinfo` and `glxinfo` inside nested sway may use llvmpipe or fail to find
   an FBConfig: those are XWayland/EGL paths. Wayland clients are the
   accelerated path - `glmark2-wayland` must report

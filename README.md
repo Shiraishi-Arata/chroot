@@ -31,7 +31,7 @@ pkg update
 pkg install x11-repo
 pkg install root-repo
 pkg install tur-repo
-pkg install termux-x11-nightly pulseaudio wget tar tsu virglrenderer virglrenderer-android
+pkg install termux-x11-nightly pulseaudio pulseaudio-utils wget tar tsu virglrenderer virglrenderer-android
 ```
 
 ## 2. Download the archives
@@ -120,7 +120,7 @@ The remaining commands in sections 5 and 6 run inside Debian as root.
 apt update
 apt full-upgrade -y
 apt install -y sudo locales dbus dbus-x11 nano wget ca-certificates \
-  pulseaudio-utils libpulse0 x11-xserver-utils xdg-utils
+  pulseaudio-utils libpulse0 xclip x11-xserver-utils xdg-utils
 ```
 
 Run the full system upgrade before installing the custom Mesa package. A later
@@ -267,7 +267,7 @@ mkdir -p "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 
 export DISPLAY=:0
-export PULSE_SERVER=127.0.0.1
+export PULSE_SERVER=tcp:127.0.0.1:4713
 export XDG_SESSION_TYPE=x11
 export XDG_CURRENT_DESKTOP=KDE
 export KDE_FULL_SESSION=true
@@ -339,9 +339,41 @@ if ! kill -0 "$X11PID" 2>/dev/null || [ ! -S "$PREFIX/tmp/.X11-unix/X0" ]; then
 fi
 am start --user 0 -n com.termux.x11/com.termux.x11.MainActivity >/dev/null 2>&1
 
-pulseaudio --daemonize=no --exit-idle-time=-1 \
-  --load='module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1' \
+# PulseAudio runs in Termux and uses Android's AAudio output. The chroot
+# connects to it over TCP; a Unix socket would not be visible in the chroot.
+export PULSE_SERVER=tcp:127.0.0.1:4713
+export PULSE_RUNTIME_PATH="$PREFIX/tmp/pulse-runtime"
+PULSE_CONFIG="$HOME/.config/pulse/android.pa"
+mkdir -p "$(dirname "$PULSE_CONFIG")" "$PULSE_RUNTIME_PATH"
+chmod 700 "$PULSE_RUNTIME_PATH"
+cat > "$PULSE_CONFIG" <<'PULSE_EOF'
+load-module module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1
+load-module module-aaudio-sink sink_name=AAudio_sink
+set-default-sink AAudio_sink
+PULSE_EOF
+
+pkill -x pulseaudio 2>/dev/null || true
+rm -rf "$PULSE_RUNTIME_PATH"
+mkdir -p "$PULSE_RUNTIME_PATH"
+chmod 700 "$PULSE_RUNTIME_PATH"
+pulseaudio --daemonize=no --exit-idle-time=-1 --file="$PULSE_CONFIG" \
   > "$HOME/pulse.log" 2>&1 &
+PULSEPID=$!
+
+audio_ready=0
+for _ in $(seq 1 40); do
+  if pactl info >/dev/null 2>&1 && \
+     pactl list short sinks 2>/dev/null | grep -q 'AAudio_sink'; then
+    audio_ready=1
+    break
+  fi
+  kill -0 "$PULSEPID" 2>/dev/null || break
+  sleep 0.25
+done
+if [ "$audio_ready" -ne 1 ]; then
+  printf '%s\n' 'PulseAudio/AAudio failed; inspect ~/pulse.log' >&2
+  exit 1
+fi
 
 chmod 1777 "$PREFIX/tmp"
 exec su -c 'sh /data/local/tmp/start_debian_plasma.sh'
@@ -362,6 +394,11 @@ The Termux:X11 app should open into Plasma. Inside a KDE terminal, logged in as
 `arata`, run:
 
 ```sh
+pactl info | grep -E 'Server Name|Default Sink'
+pactl list short sinks
+pactl get-sink-mute AAudio_sink
+paplay /usr/share/sounds/freedesktop/stereo/complete.oga
+DISPLAY=:0 xclip -selection clipboard -target UTF8_STRING -out
 vulkaninfo --summary
 eglinfo -B
 glxinfo -B
@@ -377,6 +414,12 @@ the variables are optional there.
 
 Expected results on the tested Mali-G610 setup:
 
+- `pactl info` connects to `tcp:127.0.0.1:4713` and reports
+  `Default Sink: AAudio_sink`; `pactl list short sinks` must list
+  `AAudio_sink`. `paplay` must exit successfully and produce Android audio.
+- `DISPLAY=:0 xclip -selection clipboard -target UTF8_STRING -out` prints the
+  Android clipboard text. Copy a different value on Android and run it again
+  to verify the live sync.
 - Vulkan selects `Mali-G610 MC4`, not llvmpipe.
 - EGL initializes the X11, surfaceless, and device platforms.
 - GLX reports `direct rendering: Yes` and `Accelerated: yes`.
