@@ -259,14 +259,15 @@ CH=/data/local/tmp/chrootArch
 TTMP=/data/data/com.termux/files/usr/tmp
 BB=/system/xbin/bb
 USERNAME=arata
-PACKAGE=com.termux.x11
-ACTIVITY=com.termux.x11.MainActivity\$NativeWayland
+PACKAGE=com.termux.compositor
+ACTIVITY=com.termux.compositor.MainActivity\$NativeWayland
 HOST_RUNTIME=/data/data/$PACKAGE/cache/wayland-runtime
 GUEST_RUNTIME=$CH/tmp/wayland-android
 ism() { grep -q " $1 " /proc/mounts; }
 
-mkdir -p "$HOST_RUNTIME"
-rm -f "$HOST_RUNTIME/wayland-0" "$HOST_RUNTIME/wayland-0.lock"
+if [ -d "$HOST_RUNTIME" ]; then
+  find "$HOST_RUNTIME" -maxdepth 1 -type f -name 'wayland-*' -delete
+fi
 am start --user 0 -n "$PACKAGE/$ACTIVITY" >/dev/null
 
 ism "$CH/dev"     || "$BB" mount --bind /dev "$CH/dev"
@@ -391,7 +392,7 @@ fi
 pactl info
 pactl list short sinks
 chmod 1777 "$PREFIX/tmp"
-su -c 'am force-stop com.termux.x11'
+su -c 'am force-stop com.termux.compositor'
 exec su -c 'sh /data/local/tmp/start_arch_native_wayland.sh'
 EOF
 chmod 700 ~/arch-wayland.sh
@@ -466,7 +467,7 @@ Start a new session after either operation.
 From Termux, inspect the runtime directory and Android logs:
 
 ```sh
-su -c 'ls -l /data/data/com.termux.x11/cache/wayland-runtime'
+su -c 'ls -l /data/data/com.termux.compositor/cache/wayland-runtime'
 su -c 'logcat -d -t 300'
 ```
 
@@ -478,8 +479,8 @@ X11-only app does not create this socket.
 Stop the app and remove its stale socket before restarting the launcher:
 
 ```sh
-su -c 'am force-stop com.termux.x11'
-su -c 'rm -f /data/data/com.termux.x11/cache/wayland-runtime/wayland-0 /data/data/com.termux.x11/cache/wayland-runtime/wayland-0.lock'
+su -c 'am force-stop com.termux.compositor'
+su -c 'find /data/data/com.termux.compositor/cache/wayland-runtime -maxdepth 1 -type f -name "wayland-*" -delete'
 su -c 'sh /data/local/tmp/start_arch_native_wayland.sh'
 ```
 
