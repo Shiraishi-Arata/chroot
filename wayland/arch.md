@@ -266,7 +266,7 @@ GUEST_RUNTIME=$CH/tmp/wayland-android
 ism() { grep -q " $1 " /proc/mounts; }
 
 if [ -d "$HOST_RUNTIME" ]; then
-  find "$HOST_RUNTIME" -maxdepth 1 -type f -name 'wayland-*' -delete
+  find "$HOST_RUNTIME" -maxdepth 1 -name 'wayland-*' -delete
 fi
 am start --user 0 -n "$PACKAGE/$ACTIVITY" >/dev/null
 
@@ -480,7 +480,7 @@ Stop the app and remove its stale socket before restarting the launcher:
 
 ```sh
 su -c 'am force-stop com.termux.compositor'
-su -c 'find /data/data/com.termux.compositor/cache/wayland-runtime -maxdepth 1 -type f -name "wayland-*" -delete'
+su -c 'find /data/data/com.termux.compositor/cache/wayland-runtime -maxdepth 1 -name "wayland-*" -delete'
 su -c 'sh /data/local/tmp/start_arch_native_wayland.sh'
 ```
 
