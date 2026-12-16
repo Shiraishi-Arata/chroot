@@ -409,7 +409,7 @@ Start the complete session from Termux:
 The Android app opens the native Wayland session. The launcher remains in the
 foreground while the compositor runs.
 
-## 8. Enable nested clipboard sync
+## 8. Required container setup: nested clipboard sync
 
 The Android app synchronizes its clipboard with the outer compositor. Sway has
 a separate seat selection, so install two event-driven watchers to bridge the
@@ -420,7 +420,7 @@ watchers.
 Inside Arch as `arata`, install `wl-clipboard`, then create the bridge:
 
 ```sh
-pacman -S --needed wl-clipboard
+sudo pacman -S --needed wl-clipboard
 mkdir -p ~/.local/bin ~/.config/sway/local.d
 cat > ~/.local/bin/wayland-clipboard-sync <<'EOF'
 #!/bin/sh
