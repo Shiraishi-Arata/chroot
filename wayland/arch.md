@@ -409,7 +409,75 @@ Start the complete session from Termux:
 The Android app opens the native Wayland session. The launcher remains in the
 foreground while the compositor runs.
 
-## 8. Verify
+## 8. Enable nested clipboard sync
+
+The Android app synchronizes its clipboard with the outer compositor. Sway has
+a separate seat selection, so install two event-driven watchers to bridge the
+outer and nested selections. The shared hash prevents feedback loops. Do not
+run the older `/tmp/android-clip`/`clipin` polling bridge alongside these
+watchers.
+
+Inside Arch as `arata`, install `wl-clipboard`, then create the bridge:
+
+```sh
+pacman -S --needed wl-clipboard
+mkdir -p ~/.local/bin ~/.config/sway/local.d
+cat > ~/.local/bin/wayland-clipboard-sync <<'EOF'
+#!/bin/sh
+set -eu
+
+runtime=/tmp/runtime-1000
+outer=/tmp/wayland-android/wayland-0
+nested=${NESTED_WAYLAND_DISPLAY:-wayland-1}
+state=/tmp/wayland-clipboard-sync.sha256
+
+apply() {
+    target=$1
+    tmp=$(mktemp /tmp/wayland-clipboard.XXXXXX)
+    trap 'rm -f "$tmp"' 0 1 2 15
+    cat > "$tmp"
+    hash=$(sha256sum "$tmp" | cut -d' ' -f1)
+    last=$(cat "$state" 2>/dev/null || true)
+    if [ "$hash" != "$last" ]; then
+        printf '%s\n' "$hash" > "$state"
+        XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY="$target" wl-copy < "$tmp"
+    fi
+    rm -f "$tmp"
+    trap - 0 1 2 15
+}
+
+case "${1:-}" in
+    apply)
+        apply "$2"
+        ;;
+    outer)
+        export XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY="$outer"
+        exec wl-paste --watch "$0" apply "$nested"
+        ;;
+    nested)
+        export XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY="$nested"
+        exec wl-paste --watch "$0" apply "$outer"
+        ;;
+esac
+EOF
+chmod 755 ~/.local/bin/wayland-clipboard-sync
+
+cat > ~/.config/sway/local.d/00-wayland.conf <<'EOF'
+# Fully-Wayland preferences for this machine.
+# local.d is loaded after the rice and is never overwritten by apply.sh.
+xwayland disable
+
+# Native Android clipboard <-> outer compositor <-> nested Sway.
+exec --no-startup-id ~/.local/bin/wayland-clipboard-sync outer
+exec --no-startup-id ~/.local/bin/wayland-clipboard-sync nested
+EOF
+```
+
+Start a new session after installing the bridge. Text copied in Android should
+be visible to `wl-paste` inside Sway, and text copied with `wl-copy` inside
+Sway should be pasteable in Android apps.
+
+## 9. Verify
 
 Inside a `foot` terminal in the desktop:
 
