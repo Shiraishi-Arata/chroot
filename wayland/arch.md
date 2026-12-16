@@ -391,7 +391,6 @@ fi
 
 pactl info
 pactl list short sinks
-chmod 1777 "$PREFIX/tmp"
 su -c 'am force-stop com.termux.compositor'
 exec su -c 'sh /data/local/tmp/start_arch_native_wayland.sh'
 EOF
@@ -439,7 +438,15 @@ glmark2-wayland
 ```
 
 `glmark2-wayland` must report the Zink/PanVK renderer. No `DISPLAY=:0`,
-`glxinfo`, or outer-X11 test is part of this guide.
+`glxinfo`, or outer-X11 test is part of this guide. Run it inside `foot` as the
+desktop user, with Sway's nested socket in `WAYLAND_DISPLAY` (usually
+`wayland-1`), not the Android backend's `/tmp/wayland-android/wayland-0`.
+If it reports `Could not initialize canvas`, verify that socket first:
+
+```sh
+printf '%s\n' "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+```
 
 ## Updates and troubleshooting
 
