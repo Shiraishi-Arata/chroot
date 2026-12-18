@@ -160,25 +160,66 @@ Do not install `vulkan-panfrost`; its files can collide with the custom PanVK
 package. If pacman asks for a Vulkan provider, `vulkan-swrast` can remain as a
 fallback because the launcher selects PanVK explicitly.
 
-### Patched Aquamarine
+### Desktop essentials
 
-Stock Aquamarine 0.16.0 binds some Wayland globals at fixed versions. The
-Android compositor advertises `wl_compositor` v5, so binding v6 aborts
-Hyprland with `invalid version for global wl_compositor`. Install the patch
-that negotiates each advertised version:
+The packages above give a bare compositor. These add the pieces most people
+expect from a desktop:
 
 ```sh
-pacman -S --needed base-devel cmake ninja git hyprwayland-scanner
-git clone --depth 1 --branch v0.16.0 https://github.com/hyprwm/aquamarine.git /tmp/aquamarine
-wget -O /tmp/aquamarine-version.patch \
-  https://raw.githubusercontent.com/Shiraishi-Arata/chroot/main/patches/aquamarine-wayland-version-negotiation.patch
-git -C /tmp/aquamarine apply /tmp/aquamarine-version.patch
-cmake -S /tmp/aquamarine -B /tmp/aquamarine/build -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
-cmake --build /tmp/aquamarine/build --target aquamarine
-cmake --install /tmp/aquamarine/build
-ldconfig
+pacman -S --needed kitty dolphin hyprlauncher pipewire pipewire-pulse \
+  wireplumber xdg-desktop-portal xdg-desktop-portal-hyprland \
+  xdg-desktop-portal-gtk waybar
 ```
+
+- `dolphin` is the file manager launched by Hyprland's generated config.
+  `thunar` or `pcmanfm-qt` are lighter alternatives.
+- `kitty` and `hyprlauncher` are what Hyprland's generated config launches on
+  `SUPER + Q` and `SUPER + R`. Rebind those keys to `foot` and `wmenu-run`
+  from the base install if you prefer the lighter apps. A bind that runs a
+  missing command does nothing silently.
+- `pipewire`, `pipewire-pulse` and `wireplumber` provide the PipeWire session.
+  Regular audio still goes to the Termux PulseAudio server through
+  `PULSE_SERVER`; PipeWire serves screen capture and the desktop portal.
+- `xdg-desktop-portal` with the Hyprland and GTK backends provides file
+  dialogs, screenshots and screen sharing. Portals are D-Bus activated, so
+  they need the session bus that `dbus-run-session` provides in the launcher.
+- `waybar` is the status bar.
+
+A minimal status bar configuration:
+
+```sh
+mkdir -p ~/.config/waybar
+cat > ~/.config/waybar/config.jsonc <<'EOF'
+{
+  "layer": "top",
+  "position": "top",
+  "modules-left": ["hyprland/workspaces"],
+  "modules-right": ["pulseaudio", "clock", "tray"],
+  "clock": { "format": "{:%H:%M}" }
+}
+EOF
+cat > ~/.config/waybar/style.css <<'EOF'
+* { font-family: monospace; font-size: 12px; }
+window#waybar { background: #1e1e2e; color: #cdd6f4; }
+EOF
+```
+
+Start it from the Hyprland Lua config (see the clipboard section for the file):
+
+```lua
+hl.on("hyprland.start", function ()
+  hl.exec_cmd("waybar")
+end)
+```
+
+### Aquamarine
+
+Hyprland uses Aquamarine, not wlroots; no custom wlroots build is required.
+Current builds of the Android compositor advertise `wl_compositor` v6 and
+`xdg_wm_base` v6, so the stock Aquamarine package works and no patch is
+needed. Older compositor builds that only advertise v5 abort Hyprland with
+`invalid version for global wl_compositor`; update the APK instead of
+patching Aquamarine.
 
 ### DRM authentication shim
 
@@ -457,17 +498,25 @@ esac
 EOF
 chmod 755 ~/.local/bin/wayland-clipboard-sync
 
-cat > ~/.config/hypr/hyprland.conf <<'EOF'
-$terminal = foot
-$menu = wmenu-run
-$mainMod = SUPER
+Current Hyprland reads `~/.config/hypr/hyprland.lua` (it generates a full
+default on first launch). Append the two clipboard watchers to it:
 
-monitor = ,preferred,auto,1
-bind = $mainMod, RETURN, exec, $terminal
-bind = $mainMod, D, exec, $menu
-bind = $mainMod SHIFT, C, killactive
-bind = $mainMod SHIFT, E, exit
+```sh
+mkdir -p ~/.config/hypr
+cat >> ~/.config/hypr/hyprland.lua <<'EOF'
 
+-- Native Android clipboard <-> outer compositor <-> nested Hyprland.
+hl.on("hyprland.start", function ()
+  hl.exec_cmd("~/.local/bin/wayland-clipboard-sync outer")
+  hl.exec_cmd("~/.local/bin/wayland-clipboard-sync nested")
+end)
+EOF
+```
+
+On older Hyprland releases that still read `hyprland.conf`, append instead:
+
+```sh
+cat >> ~/.config/hypr/hyprland.conf <<'EOF'
 # Native Android clipboard <-> outer compositor <-> nested Hyprland.
 exec-once = ~/.local/bin/wayland-clipboard-sync outer
 exec-once = ~/.local/bin/wayland-clipboard-sync nested
