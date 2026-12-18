@@ -33,7 +33,7 @@ pkg install root-repo
 pkg install pulseaudio wget tar tsu
 mkdir -p ~/chroot-setup
 cd ~/chroot-setup
-wget https://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
+wget https://mirrors.dotsrc.org/archlinuxarm/os/ArchLinuxARM-aarch64-latest.tar.gz
 wget https://github.com/Shiraishi-Arata/chroot/releases/download/panvk/panvk-chromium_arch_aarch64.tar.gz
 ```
 
