@@ -160,6 +160,26 @@ Do not install `vulkan-panfrost`; its files can collide with the custom PanVK
 package. If pacman asks for a Vulkan provider, `vulkan-swrast` can remain as a
 fallback because the launcher selects PanVK explicitly.
 
+### Patched Aquamarine
+
+Stock Aquamarine 0.16.0 binds some Wayland globals at fixed versions. The
+Android compositor advertises `wl_compositor` v5, so binding v6 aborts
+Hyprland with `invalid version for global wl_compositor`. Install the patch
+that negotiates each advertised version:
+
+```sh
+pacman -S --needed base-devel cmake ninja git hyprwayland-scanner
+git clone --depth 1 --branch v0.16.0 https://github.com/hyprwm/aquamarine.git /tmp/aquamarine
+wget -O /tmp/aquamarine-version.patch \
+  https://raw.githubusercontent.com/Shiraishi-Arata/chroot/main/patches/aquamarine-wayland-version-negotiation.patch
+git -C /tmp/aquamarine apply /tmp/aquamarine-version.patch
+cmake -S /tmp/aquamarine -B /tmp/aquamarine/build -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build /tmp/aquamarine/build --target aquamarine
+cmake --install /tmp/aquamarine/build
+ldconfig
+```
+
 ### DRM authentication shim
 
 Create the shim source at a fixed path, compile it, and remove Hyprland's file
