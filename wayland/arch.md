@@ -86,7 +86,7 @@ chmod 1777 "$CH/tmp"
 rm -f "$CH/etc/resolv.conf"
 printf '%s\n' 'nameserver 1.1.1.1' > "$CH/etc/resolv.conf"
 
-exec "$BB" chroot "$CH" /usr/bin/env -i HOME=/root TERM="$TERM" \
+exec "$BB" chroot "$CH" /usr/bin/env -i HOME=/root TERM="${TERM:-xterm}" \
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   /bin/bash -l
 EOF
