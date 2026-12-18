@@ -30,7 +30,7 @@ Run as the normal Termux user:
 ```sh
 pkg update
 pkg install root-repo
-pkg install pulseaudio pulseaudio-utils wget tar tsu
+pkg install pulseaudio wget tar tsu
 mkdir -p ~/chroot-setup
 cd ~/chroot-setup
 wget https://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
