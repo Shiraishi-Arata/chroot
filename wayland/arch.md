@@ -2,9 +2,9 @@
 
 This guide installs Arch Linux ARM in a chroot and connects a Wayland desktop
 to the custom Android `MainActivity$NativeWayland` backend. No outer X server
-is used. Sway is this guide's example compositor; the backend itself is not
-specific to Arch, Sway, or a particular desktop. Other distributions can use
-the same Android socket with their own compositor and launch instructions.
+is used. Hyprland is this guide's compositor; the backend itself is not
+specific to Arch or Hyprland. Other distributions can use the same Android
+socket with their own compositor and launch instructions.
 
 The PanVK package targets Arch Linux ARM on AArch64 and was tested on
 Mali-G610 MC4. Other Mali models and Android kernels are not guaranteed.
@@ -149,41 +149,20 @@ and `USERNAME=arata` in that launcher if you use another name.
 
 ### Wayland compositor and input-method packages
 
-Sway is only the example used by this Arch guide:
-
 ```sh
-pacman -S --needed sway swaybg foot wmenu ttf-dejavu \
+pacman -S --needed hyprland xorg-xwayland foot wmenu gcc libcap ttf-dejavu \
   fcitx5 fcitx5-mozc noto-fonts-cjk noto-fonts-emoji
-command -v sway foot
+command -v Hyprland foot
 ```
 
+Hyprland uses Aquamarine, not wlroots; no custom wlroots build is required.
 Do not install `vulkan-panfrost`; its files can collide with the custom PanVK
 package. If pacman asks for a Vulkan provider, `vulkan-swrast` can remain as a
 fallback because the launcher selects PanVK explicitly.
 
-### Patched wlroots
-
-Stock wlroots 0.20 expects a DRM render node matching the Vulkan device. Mali
-through `mali_kbase` exposes none, and Rockchip vendor kernels can turn the
-`AUTH_MAGIC` probe into a kernel oops. Build the patched runtime from
-[Shiraishi-Arata/wlroots](https://github.com/Shiraishi-Arata/wlroots). Its
-`main` branch contains upstream 0.20.2 plus the required fixes:
-
-```sh
-pacman -S --needed base-devel meson ninja vulkan-headers glslang git wayland-protocols
-git clone --depth 1 --branch main https://github.com/Shiraishi-Arata/wlroots.git /tmp/wlroots-nested
-meson setup /tmp/wlroots-nested/build /tmp/wlroots-nested --prefix=/usr --buildtype=release -Dexamples=false -Drenderers=vulkan -Dwerror=false
-ninja -C /tmp/wlroots-nested/build
-ninja -C /tmp/wlroots-nested/build install
-ldconfig
-```
-
-To update later, run `git -C /tmp/wlroots-nested pull --ff-only`, then repeat
-the last three commands.
-
 ### DRM authentication shim
 
-Create the shim source at a fixed path, compile it, and remove sway's file
+Create the shim source at a fixed path, compile it, and remove Hyprland's file
 capability so the dynamic loader honors `LD_PRELOAD`:
 
 ```sh
@@ -224,8 +203,8 @@ int drmAuthMagic(int fd, unsigned int magic) {
 EOF
 gcc -shared -fPIC -O2 -o /usr/local/lib/libdrm_auth_shim.so /tmp/drm_auth_shim.c -ldl
 rm /tmp/drm_auth_shim.c
-setcap -r /usr/bin/sway
-getcap /usr/bin/sway
+setcap -r /usr/bin/Hyprland
+getcap /usr/bin/Hyprland
 ```
 
 `getcap` must print nothing.
@@ -248,7 +227,7 @@ for reinstallation after a Mesa upgrade.
 ## 6. Install the native Wayland launcher
 
 This is the complete launcher. It starts the Android display/input backend,
-binds its Wayland socket into the chroot, and starts Sway with PanVK. There is
+binds its Wayland socket into the chroot, and starts Hyprland with PanVK. There is
 no repository shell-script dependency.
 
 ```sh
@@ -308,7 +287,7 @@ printf '%s\n' 'nameserver 1.1.1.1' > "$CH/etc/resolv.conf"
   dbus-daemon --system --fork'
 
 S=$CH/home/$USERNAME/.start_native_wayland.sh
-cat > "$S" <<'SWAY_EOF'
+cat > "$S" <<'HYPR_EOF'
 #!/bin/sh
 set -eu
 XDG_RUNTIME_DIR="/tmp/runtime-$(id -u)"
@@ -319,13 +298,9 @@ chmod 700 "$XDG_RUNTIME_DIR"
 export WAYLAND_DISPLAY=/tmp/wayland-android/wayland-0
 export PULSE_SERVER=tcp:127.0.0.1:4713
 export XDG_SESSION_TYPE=wayland
-export XDG_CURRENT_DESKTOP=sway
+export XDG_CURRENT_DESKTOP=Hyprland
 unset DISPLAY
 
-export WLR_BACKENDS=wayland
-export WLR_RENDERER=vulkan
-export WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128
-export WLR_NO_HARDWARE_CURSORS=1
 export LD_PRELOAD=/usr/local/lib/libdrm_auth_shim.so
 
 unset LIBGL_ALWAYS_SOFTWARE LIBGL_KOPPER_DISABLE
@@ -338,8 +313,8 @@ export PANVK_KBASE_HEAP_CHUNKS=400,400
 export PANVK_KBASE_HEAP_RENEW_INTERVAL=0
 export PANVK_KBASE_HEAP_RENEW_WORK=0
 
-exec dbus-run-session sway
-SWAY_EOF
+exec dbus-run-session Hyprland
+HYPR_EOF
 chmod 700 "$S"
 "$BB" chroot "$CH" /bin/chown "$USERNAME:$USERNAME" "/home/$USERNAME/.start_native_wayland.sh"
 exec "$BB" chroot "$CH" /bin/su - "$USERNAME" -c "/home/$USERNAME/.start_native_wayland.sh"
@@ -411,7 +386,7 @@ foreground while the compositor runs.
 
 ## 8. Required container setup: nested clipboard sync
 
-The Android app synchronizes its clipboard with the outer compositor. Sway has
+The Android app synchronizes its clipboard with the outer compositor. Hyprland has
 a separate seat selection, so install two event-driven watchers to bridge the
 outer and nested selections. The shared hash prevents feedback loops. Do not
 run the older `/tmp/android-clip`/`clipin` polling bridge alongside these
@@ -421,7 +396,7 @@ Inside Arch as `arata`, install `wl-clipboard`, then create the bridge:
 
 ```sh
 sudo pacman -S --needed wl-clipboard
-mkdir -p ~/.local/bin ~/.config/sway/local.d
+mkdir -p ~/.local/bin ~/.config/hypr
 cat > ~/.local/bin/wayland-clipboard-sync <<'EOF'
 #!/bin/sh
 set -eu
@@ -462,20 +437,26 @@ esac
 EOF
 chmod 755 ~/.local/bin/wayland-clipboard-sync
 
-cat > ~/.config/sway/local.d/00-wayland.conf <<'EOF'
-# Fully-Wayland preferences for this machine.
-# local.d is loaded after the rice and is never overwritten by apply.sh.
-xwayland disable
+cat > ~/.config/hypr/hyprland.conf <<'EOF'
+$terminal = foot
+$menu = wmenu-run
+$mainMod = SUPER
 
-# Native Android clipboard <-> outer compositor <-> nested Sway.
-exec --no-startup-id ~/.local/bin/wayland-clipboard-sync outer
-exec --no-startup-id ~/.local/bin/wayland-clipboard-sync nested
+monitor = ,preferred,auto,1
+bind = $mainMod, RETURN, exec, $terminal
+bind = $mainMod, D, exec, $menu
+bind = $mainMod SHIFT, C, killactive
+bind = $mainMod SHIFT, E, exit
+
+# Native Android clipboard <-> outer compositor <-> nested Hyprland.
+exec-once = ~/.local/bin/wayland-clipboard-sync outer
+exec-once = ~/.local/bin/wayland-clipboard-sync nested
 EOF
 ```
 
 Start a new session after installing the bridge. Text copied in Android should
-be visible to `wl-paste` inside Sway, and text copied with `wl-copy` inside
-Sway should be pasteable in Android apps.
+be visible to `wl-paste` inside Hyprland, and text copied with `wl-copy` inside
+Hyprland should be pasteable in Android apps.
 
 ## 9. Verify
 
@@ -492,7 +473,7 @@ paplay /usr/share/sounds/freedesktop/stereo/complete.oga
 
 Expected results:
 
-- `WAYLAND_DISPLAY` names Sway's own socket, not an X11 display.
+- `WAYLAND_DISPLAY` names Hyprland's own socket, not an X11 display.
 - `vulkaninfo --summary` lists the Mali device, not llvmpipe.
 - PulseAudio connects to `tcp:127.0.0.1:4713` and lists `AAudio_sink`.
 - The audio command exits successfully and plays through Android.
@@ -507,7 +488,7 @@ glmark2-wayland
 
 `glmark2-wayland` must report the Zink/PanVK renderer. No `DISPLAY=:0`,
 `glxinfo`, or outer-X11 test is part of this guide. Run it inside `foot` as the
-desktop user, with Sway's nested socket in `WAYLAND_DISPLAY` (usually
+desktop user, with Hyprland's nested socket in `WAYLAND_DISPLAY` (usually
 `wayland-1`), not the Android backend's `/tmp/wayland-android/wayland-0`.
 If it reports `Could not initialize canvas`, verify that socket first:
 
@@ -549,7 +530,7 @@ su -c 'logcat -d -t 300'
 Confirm the custom `MainActivity$NativeWayland` APK is installed. The stock
 X11-only app does not create this socket.
 
-### Sway cannot connect to the Android display
+### Hyprland cannot connect to the Android display
 
 Stop the app and remove its stale socket before restarting the launcher:
 
@@ -566,13 +547,13 @@ The launcher already performs this socket cleanup on every normal start.
 Check the session environment:
 
 ```sh
-env | grep -E 'WLR_|GALLIUM_DRIVER|MESA_LOADER_DRIVER_OVERRIDE|VK_DRIVER_FILES|LIBGL_ALWAYS_SOFTWARE'
+env | grep -E '^(WAYLAND_DISPLAY|XDG_RUNTIME_DIR|LD_PRELOAD|GALLIUM_DRIVER|MESA_LOADER_DRIVER_OVERRIDE|VK_DRIVER_FILES|LIBGL_ALWAYS_SOFTWARE)='
 ```
 
-Required values include `WLR_BACKENDS=wayland`, `WLR_RENDERER=vulkan`,
-`GALLIUM_DRIVER=zink`, and the PanVK ICD path. `LIBGL_ALWAYS_SOFTWARE` must be
-unset. Rebuild and reinstall the patched wlroots from section 4 if renderer
-creation fails.
+Required values include `GALLIUM_DRIVER=zink`, the PanVK ICD path, and the DRM
+authentication shim in `LD_PRELOAD`. `LIBGL_ALWAYS_SOFTWARE` must be unset.
+Hyprland uses Aquamarine, not wlroots. For backend diagnostics, start it with
+`AQ_TRACE=1` and preserve the resulting log.
 
 ### DNS or D-Bus fails
 
@@ -587,6 +568,7 @@ systemd-sysusers
 ## Sources
 
 - Native Android backend: <https://github.com/Shiraishi-Arata/termux-x11>
-- Patched wlroots source: <https://github.com/Shiraishi-Arata/wlroots>
+- Hyprland: <https://github.com/hyprwm/Hyprland>
+- Aquamarine: <https://github.com/hyprwm/aquamarine>
 - PanVK source: <https://github.com/Shiraishi-Arata/mesa-for-android-container/tree/custom/panvk-chromium>
 - PanVK archive: <https://github.com/Shiraishi-Arata/chroot/releases/download/panvk/panvk-chromium_arch_aarch64.tar.gz>
