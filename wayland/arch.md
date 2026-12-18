@@ -172,7 +172,7 @@ through `mali_kbase` exposes none, and Rockchip vendor kernels can turn the
 ```sh
 pacman -S --needed base-devel meson ninja vulkan-headers glslang git wayland-protocols
 git clone --depth 1 --branch main https://github.com/Shiraishi-Arata/wlroots.git /tmp/wlroots-nested
-meson setup /tmp/wlroots-nested/build /tmp/wlroots-nested --prefix=/usr --buildtype=release -Dexamples=false -Drenderers=vulkan
+meson setup /tmp/wlroots-nested/build /tmp/wlroots-nested --prefix=/usr --buildtype=release -Dexamples=false -Drenderers=vulkan -Dwerror=false
 ninja -C /tmp/wlroots-nested/build
 ninja -C /tmp/wlroots-nested/build install
 ldconfig
