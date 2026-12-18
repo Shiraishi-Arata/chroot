@@ -170,9 +170,9 @@ through `mali_kbase` exposes none, and Rockchip vendor kernels can turn the
 `main` branch contains upstream 0.20.2 plus the required fixes:
 
 ```sh
-pacman -S --needed meson ninja vulkan-headers git
+pacman -S --needed base-devel meson ninja vulkan-headers glslang git wayland-protocols
 git clone --depth 1 --branch main https://github.com/Shiraishi-Arata/wlroots.git /tmp/wlroots-nested
-meson setup /tmp/wlroots-nested/build /tmp/wlroots-nested --prefix=/usr --buildtype=release -Dexamples=false
+meson setup /tmp/wlroots-nested/build /tmp/wlroots-nested --prefix=/usr --buildtype=release -Dexamples=false -Drenderers=vulkan
 ninja -C /tmp/wlroots-nested/build
 ninja -C /tmp/wlroots-nested/build install
 ldconfig
