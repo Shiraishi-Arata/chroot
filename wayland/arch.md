@@ -375,7 +375,8 @@ export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
 export PANVK_KBASE_HEAP_CHUNKS=32,400
 export PANVK_KBASE_HEAP_RENEW_INTERVAL=0
 export PANVK_KBASE_HEAP_RENEW_WORK=0
-# Present Wayland clients through linux-dmabuf instead of wl_shm (see below).
+# Required on kbase: present through linux-dmabuf instead of wl_shm.
+# Without it every present is a full-frame readback (see below).
 export PANVK_KBASE_DRI3=1
 # Keep Mesa error logs after the session's terminal is gone.
 export MESA_LOG_FILE_AUTO=1
@@ -681,6 +682,11 @@ Hyprland uses Aquamarine, not wlroots. For backend diagnostics, start it with
 `AQ_TRACE=1` and preserve the resulting log.
 
 ### Wayland clients present through wl_shm
+
+A session installed from this guide already sets `PANVK_KBASE_DRI3=1` in
+section 6, so this should not happen on a fresh install. It applies to
+sessions created before the switch existed, or if the variable was dropped
+from the launcher.
 
 Symptom: `glmark2-wayland` at 1280x720 sits in the low hundreds of frames
 per second instead of above 1000, and the client's CPU time is high.
