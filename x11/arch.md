@@ -427,8 +427,9 @@ export GALLIUM_DRIVER=zink
 export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/panfrost_icd.aarch64.json
 export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
 
-# Mali-G610: fixed 400 MiB tiler heap; avoid growth and replacement faults.
-export PANVK_KBASE_HEAP_CHUNKS=400,400
+# Mali-G610: 400 MiB tiler-heap ceiling per Vulkan context, 32 MiB committed
+# up front; the heap grows on demand up to the same ceiling.
+export PANVK_KBASE_HEAP_CHUNKS=32,400
 export PANVK_KBASE_HEAP_RENEW_INTERVAL=0
 export PANVK_KBASE_HEAP_RENEW_WORK=0
 
@@ -465,12 +466,14 @@ EOF
 su -c 'chmod 700 /data/local/tmp/start_arch_sway.sh'
 ```
 
-The three `PANVK_KBASE_HEAP_*` variables disable heap renewal and commit all
-400 chunks upfront. They match the defaults in this package and are kept
-explicit so the setting is clear when reusing the launcher. Each Vulkan queue
-uses one 400 MiB heap with no spare. Removing these overrides on a driver that
-does not default to them re-enables heap growth and replacement, which can
-reintroduce CSG translation faults.
+The three `PANVK_KBASE_HEAP_*` variables disable heap renewal and cap the
+tiler heap at 400 chunks of 1 MiB per Vulkan context. The first number is what
+is committed when the context is created: `32,400` reserves 32 MiB and grows
+on demand to the same 400 MiB ceiling. `400,400` would commit the full heap in
+every Vulkan process; a desktop with its compositor, terminals, and helpers
+can run twenty of them and reserve several gigabytes before any buffer
+exists. If CSG translation faults appear under heavy tiling, raise the
+initial value again.
 
 The session variables are exported explicitly by the launcher, so nothing
 depends on `/etc/environment` (which Arch does not read for this kind of
@@ -627,7 +630,7 @@ What to expect:
 
 - The `vulkaninfo` summary should list `Mali-G610 MC4` (on the tested device),
   not llvmpipe. This is the primary success check.
-- The environment check must print `PANVK_KBASE_HEAP_CHUNKS=400,400` and both
+- The environment check must print `PANVK_KBASE_HEAP_CHUNKS=32,400` and both
   renewal values as `0`. Newer driver builds have these behaviors by default,
   so the variables are optional there.
 - `xterm` opening confirms XWayland works.

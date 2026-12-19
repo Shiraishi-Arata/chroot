@@ -155,8 +155,8 @@ export BOX64_NOBANNER=1
 export WINEDLLOVERRIDES="d3d11,dxgi,d3d10core=n"
 export DXVK_LOG_LEVEL=${DXVK_LOG_LEVEL:-none}
 
-# Mali-G610 fixed-heap workaround for DXVK. Newer PanVK builds default to this.
-export PANVK_KBASE_HEAP_CHUNKS=400,400
+# Mali-G610 tiler heap for DXVK: 400 MiB ceiling, 32 MiB committed up front.
+export PANVK_KBASE_HEAP_CHUNKS=32,400
 export PANVK_KBASE_HEAP_RENEW_INTERVAL=0
 export PANVK_KBASE_HEAP_RENEW_WORK=0
 
@@ -176,10 +176,10 @@ fi
 exec $BOX64BIN/box64 $WINEBIN/wine "$@"
 ```
 
-The fixed-heap settings prevent renewal and OOM growth faults. Older PanVK
-builds can also allocate a 400 MiB spare heap per Vulkan queue; newer builds
-skip it. See the main `debian.md` fixed-heap note for the revision and memory
-tradeoff.
+The heap settings disable renewal and cap the tiler heap at 400 MiB per
+Vulkan context, with only 32 MiB committed up front. Older PanVK builds can
+also allocate a 400 MiB spare heap per Vulkan queue; newer builds skip it. See
+the main `debian.md` fixed-heap note for the ceiling and memory tradeoff.
 
 Run any Windows program with it:
 
