@@ -370,9 +370,13 @@ export MESA_LOADER_DRIVER_OVERRIDE=zink
 export GALLIUM_DRIVER=zink
 export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/panfrost_icd.aarch64.json
 export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
-export PANVK_KBASE_HEAP_CHUNKS=400,400
+# Mali-G610: cap the tiler heap at 400 MiB per Vulkan context, but commit
+# only 32 MiB up front; the heap grows on demand up to the same ceiling.
+export PANVK_KBASE_HEAP_CHUNKS=32,400
 export PANVK_KBASE_HEAP_RENEW_INTERVAL=0
 export PANVK_KBASE_HEAP_RENEW_WORK=0
+# Keep Mesa error logs after the session's terminal is gone.
+export MESA_LOG_FILE_AUTO=1
 
 exec dbus-run-session Hyprland
 HYPR_EOF
@@ -382,6 +386,17 @@ exec "$BB" chroot "$CH" /bin/su - "$USERNAME" -c "/home/$USERNAME/.start_native_
 EOF
 su -c 'chmod 700 /data/local/tmp/start_arch_native_wayland.sh'
 ```
+
+The `PANVK_KBASE_HEAP_*` variables keep heap replacement disabled and cap
+the tiler heap at 400 chunks of 1 MiB per Vulkan context. The first number is
+the amount committed when the context is created. `400,400` commits the full
+400 MiB in every Vulkan process; a desktop session easily has twenty of them
+(compositor, terminals, portals, dialogs), so several gigabytes of GPU memory
+are reserved before any window buffer exists. `32,400` keeps the same ceiling
+but grows on demand. On Mali-G610 a Hyprland session measured about 2.2
+million 4 KiB pages (8.5 GiB) with `400,400` and about 0.26 million (1 GiB)
+with `32,400`, and stayed stable under `glmark2-wayland` load. If CSG
+translation faults appear under heavy tiling, raise the initial value again.
 
 ## 7. Create the Termux session launcher
 
@@ -647,6 +662,60 @@ Required values include `GALLIUM_DRIVER=zink`, the PanVK ICD path, and the DRM
 authentication shim in `LD_PRELOAD`. `LIBGL_ALWAYS_SOFTWARE` must be unset.
 Hyprland uses Aquamarine, not wlroots. For backend diagnostics, start it with
 `AQ_TRACE=1` and preserve the resulting log.
+
+### The GPU hangs, the session dies, or the device reboots
+
+A failed PanVK submission usually shows up as `VK_ERROR_DEVICE_LOST` and the
+nested compositor exits; sometimes the kernel panics and the whole device
+reboots. Kernel logs are not available from inside the chroot (`/dev/kmsg` is
+not exposed, `dmesg` is blocked, and `pstore` is usually empty), so read the
+kbase counters instead:
+
+```sh
+su -c 'cat /sys/kernel/debug/mali0/gpu_memory'
+```
+
+The `mali0` line is the total page count (4 KiB pages); each `kctx-*` line is
+one process with its page count. A healthy desktop stays in the low hundreds
+of thousands. The outer compositor's context can grow by roughly 70,000 pages
+(about 270 MiB) per second while a client presents frames, so it reaches the
+panic range (millions of pages) in under a minute. Closing the offending
+client releases the memory within about 30 seconds.
+
+To stop a runaway before it panics the kernel, run this watchdog as root in
+Android (not inside the chroot):
+
+```sh
+su -c 'cat > /data/local/tmp/gpuwatch.sh' <<'EOF'
+#!/system/bin/sh
+# Kill the nested session before the outer compositor's GPU memory
+# reaches the kernel-panic range.
+SOFT=1000000     # 4 GiB held by the outer compositor
+HARD=1800000     # 7 GiB: stop the compositor too
+while :; do
+  d=$(cat /sys/kernel/debug/mali0/gpu_memory)
+  outer=$(printf '%s\n' "$d" | grep -F compositor | awk '{print $NF}' | sort -n | tail -1)
+  total=$(printf '%s\n' "$d" | awk '/^mali0/{print $2}')
+  [ -z "$outer" ] && outer=0
+  if [ "$outer" -ge "$HARD" ] || [ "$total" -ge 2600000 ]; then
+    am force-stop com.termux.compositor
+    break
+  fi
+  if [ "$outer" -ge "$SOFT" ]; then
+    pkill -9 Hyprland
+    break
+  fi
+  sleep 2
+done
+EOF
+su -c 'chmod 700 /data/local/tmp/gpuwatch.sh'
+su -c 'nohup /system/bin/sh /data/local/tmp/gpuwatch.sh >/dev/null 2>&1 &'
+```
+
+The limits are conservative for a 16 GB device; lower them on smaller ones.
+For post-mortem logs, `MESA_LOG_FILE_AUTO=1` (set by the launcher) keeps one
+Mesa log per process in `/tmp` after the terminal is gone; inspect the newest
+`mesa_*.log` files there.
 
 ### DNS or D-Bus fails
 
