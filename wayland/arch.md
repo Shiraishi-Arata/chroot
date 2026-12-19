@@ -449,14 +449,15 @@ foreground while the compositor runs.
 
 The Android app synchronizes its clipboard with the outer compositor. Hyprland has
 a separate seat selection, so install two event-driven watchers to bridge the
-outer and nested selections. The shared hash prevents feedback loops. Do not
-run the older `/tmp/android-clip`/`clipin` polling bridge alongside these
-watchers.
+outer and nested selections. The shared hash prevents feedback loops. The
+watchers reconnect after compositor recreation, and per-direction locks prevent
+duplicate instances. Do not run the older `/tmp/android-clip`/`clipin` polling
+bridge alongside these watchers.
 
-Inside Arch as `arata`, install `wl-clipboard`, then create the bridge:
+Inside Arch as `arata`, install `wl-clipboard` and `flock`, then create the bridge:
 
 ```sh
-sudo pacman -S --needed wl-clipboard
+sudo pacman -S --needed wl-clipboard util-linux
 mkdir -p ~/.local/bin ~/.config/hypr
 cat > ~/.local/bin/wayland-clipboard-sync <<'EOF'
 #!/bin/sh
@@ -473,13 +474,38 @@ apply() {
     trap 'rm -f "$tmp"' 0 1 2 15
     cat > "$tmp"
     hash=$(sha256sum "$tmp" | cut -d' ' -f1)
-    last=$(cat "$state" 2>/dev/null || true)
-    if [ "$hash" != "$last" ]; then
-        printf '%s\n' "$hash" > "$state"
-        XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY="$target" wl-copy < "$tmp"
-    fi
+    (
+        flock -x 8
+        last=$(cat "$state" 2>/dev/null || true)
+        if [ "$hash" != "$last" ]; then
+            printf '%s\n' "$hash" > "$state"
+            if ! XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY="$target" wl-copy < "$tmp" 8>&- 9>&-; then
+                if [ -n "$last" ]; then
+                    printf '%s\n' "$last" > "$state"
+                else
+                    rm -f "$state"
+                fi
+                exit 1
+            fi
+        fi
+    ) 8>"$state.lock"
     rm -f "$tmp"
     trap - 0 1 2 15
+}
+
+watch() {
+    direction=$1
+    target=$2
+    destination=$3
+    lock="$runtime/wayland-clipboard-sync.$direction.lock"
+    export XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY="$target"
+
+    exec 9>"$lock"
+    flock -n 9 || exit 0
+    while true; do
+        wl-paste --watch "$0" apply "$destination" || true
+        sleep 1
+    done
 }
 
 case "${1:-}" in
@@ -487,12 +513,10 @@ case "${1:-}" in
         apply "$2"
         ;;
     outer)
-        export XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY="$outer"
-        exec wl-paste --watch "$0" apply "$nested"
+        watch outer "$outer" "$nested"
         ;;
     nested)
-        export XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY="$nested"
-        exec wl-paste --watch "$0" apply "$outer"
+        watch nested "$nested" "$outer"
         ;;
 esac
 EOF
