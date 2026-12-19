@@ -680,6 +680,35 @@ authentication shim in `LD_PRELOAD`. `LIBGL_ALWAYS_SOFTWARE` must be unset.
 Hyprland uses Aquamarine, not wlroots. For backend diagnostics, start it with
 `AQ_TRACE=1` and preserve the resulting log.
 
+### Wayland clients present through wl_shm
+
+Symptom: `glmark2-wayland` at 1280x720 sits in the low hundreds of frames
+per second instead of above 1000, and the client's CPU time is high.
+
+On kbase, PanVK's Wayland WSI keeps the CPU-visible `wl_shm` path unless
+`PANVK_KBASE_DRI3=1` is set: every present then reads the rendered frame back
+and copies it into a shared-memory buffer, which costs several milliseconds
+per frame. With the switch the WSI presents `zwp_linux_dmabuf_v1` buffers
+instead and that copy disappears (measured on Mali-G610: about 370 fps on
+`wl_shm` versus 1434 fps in the `build` scene with dmabuf).
+
+Check what a client uses:
+
+```sh
+WAYLAND_DEBUG=1 glmark2-wayland 2>&1 | grep -m5 -E 'wl_shm_pool|zwp_linux_buffer_params'
+```
+
+`wl_shm_pool` lines mean the slow path; `zwp_linux_buffer_params_v1` means
+dmabuf. PanVK can also report its own present rate:
+
+```sh
+PANVK_FPS_LOG=/tmp/panvk-fps.log glmark2-wayland
+cat /tmp/panvk-fps.log
+```
+
+The fix is the session environment: keep `PANVK_KBASE_DRI3=1` in
+`~/.start_native_wayland.sh` (section 6) and start a new session.
+
 ### The GPU hangs, the session dies, or the device reboots
 
 A failed PanVK submission usually shows up as `VK_ERROR_DEVICE_LOST` and the
