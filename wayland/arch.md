@@ -204,13 +204,119 @@ window#waybar { background: #1e1e2e; color: #cdd6f4; }
 EOF
 ```
 
-Start it from the Hyprland Lua config (see the clipboard section for the file):
+Start it from the Hyprland Lua config (created in the clipboard bridge section below):
 
 ```lua
 hl.on("hyprland.start", function ()
   hl.exec_cmd("waybar")
 end)
 ```
+
+### Clipboard bridge (required)
+
+The Android app synchronizes its clipboard with the outer compositor. Hyprland has
+a separate seat selection, so install two event-driven watchers to bridge the
+outer and nested selections. The shared hash prevents feedback loops. The
+watchers reconnect after compositor recreation, and per-direction locks prevent
+duplicate instances. Do not run the older `/tmp/android-clip`/`clipin` polling
+bridge alongside these watchers.
+
+Inside Arch as `arata`, install `wl-clipboard` and `flock`, then create the bridge:
+
+```sh
+sudo pacman -S --needed wl-clipboard util-linux
+mkdir -p ~/.local/bin ~/.config/hypr
+cat > ~/.local/bin/wayland-clipboard-sync <<'EOF'
+#!/bin/sh
+set -eu
+
+runtime=/tmp/runtime-1000
+outer=/tmp/wayland-android/wayland-0
+nested=${NESTED_WAYLAND_DISPLAY:-wayland-1}
+state=/tmp/wayland-clipboard-sync.sha256
+
+apply() {
+    target=$1
+    tmp=$(mktemp /tmp/wayland-clipboard.XXXXXX)
+    trap 'rm -f "$tmp"' 0 1 2 15
+    cat > "$tmp"
+    hash=$(sha256sum "$tmp" | cut -d' ' -f1)
+    (
+        flock -x 8
+        last=$(cat "$state" 2>/dev/null || true)
+        if [ "$hash" != "$last" ]; then
+            printf '%s\n' "$hash" > "$state"
+            if ! XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY="$target" wl-copy < "$tmp" 8>&- 9>&-; then
+                if [ -n "$last" ]; then
+                    printf '%s\n' "$last" > "$state"
+                else
+                    rm -f "$state"
+                fi
+                exit 1
+            fi
+        fi
+    ) 8>"$state.lock"
+    rm -f "$tmp"
+    trap - 0 1 2 15
+}
+
+watch() {
+    direction=$1
+    target=$2
+    destination=$3
+    lock="$runtime/wayland-clipboard-sync.$direction.lock"
+    export XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY="$target"
+
+    exec 9>"$lock"
+    flock -n 9 || exit 0
+    while true; do
+        wl-paste --watch "$0" apply "$destination" || true
+        sleep 1
+    done
+}
+
+case "${1:-}" in
+    apply)
+        apply "$2"
+        ;;
+    outer)
+        watch outer "$outer" "$nested"
+        ;;
+    nested)
+        watch nested "$nested" "$outer"
+        ;;
+esac
+EOF
+chmod 755 ~/.local/bin/wayland-clipboard-sync
+
+Current Hyprland reads `~/.config/hypr/hyprland.lua` (it generates a full
+default on first launch). Append the two clipboard watchers to it:
+
+```sh
+mkdir -p ~/.config/hypr
+cat >> ~/.config/hypr/hyprland.lua <<'EOF'
+
+-- Native Android clipboard <-> outer compositor <-> nested Hyprland.
+hl.on("hyprland.start", function ()
+  hl.exec_cmd("~/.local/bin/wayland-clipboard-sync outer")
+  hl.exec_cmd("~/.local/bin/wayland-clipboard-sync nested")
+end)
+EOF
+```
+
+On older Hyprland releases that still read `hyprland.conf`, append instead:
+
+```sh
+cat >> ~/.config/hypr/hyprland.conf <<'EOF'
+# Native Android clipboard <-> outer compositor <-> nested Hyprland.
+exec-once = ~/.local/bin/wayland-clipboard-sync outer
+exec-once = ~/.local/bin/wayland-clipboard-sync nested
+EOF
+```
+
+Start a new session after installing the bridge. Text copied in Android should
+be visible to `wl-paste` inside Hyprland, and text copied with `wl-copy` inside
+Hyprland should be pasteable in Android apps.
 
 ### Aquamarine
 
@@ -474,113 +580,7 @@ Start the complete session from Termux:
 The Android app opens the native Wayland session. The launcher remains in the
 foreground while the compositor runs.
 
-## 8. Required container setup: nested clipboard sync
-
-The Android app synchronizes its clipboard with the outer compositor. Hyprland has
-a separate seat selection, so install two event-driven watchers to bridge the
-outer and nested selections. The shared hash prevents feedback loops. The
-watchers reconnect after compositor recreation, and per-direction locks prevent
-duplicate instances. Do not run the older `/tmp/android-clip`/`clipin` polling
-bridge alongside these watchers.
-
-Inside Arch as `arata`, install `wl-clipboard` and `flock`, then create the bridge:
-
-```sh
-sudo pacman -S --needed wl-clipboard util-linux
-mkdir -p ~/.local/bin ~/.config/hypr
-cat > ~/.local/bin/wayland-clipboard-sync <<'EOF'
-#!/bin/sh
-set -eu
-
-runtime=/tmp/runtime-1000
-outer=/tmp/wayland-android/wayland-0
-nested=${NESTED_WAYLAND_DISPLAY:-wayland-1}
-state=/tmp/wayland-clipboard-sync.sha256
-
-apply() {
-    target=$1
-    tmp=$(mktemp /tmp/wayland-clipboard.XXXXXX)
-    trap 'rm -f "$tmp"' 0 1 2 15
-    cat > "$tmp"
-    hash=$(sha256sum "$tmp" | cut -d' ' -f1)
-    (
-        flock -x 8
-        last=$(cat "$state" 2>/dev/null || true)
-        if [ "$hash" != "$last" ]; then
-            printf '%s\n' "$hash" > "$state"
-            if ! XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY="$target" wl-copy < "$tmp" 8>&- 9>&-; then
-                if [ -n "$last" ]; then
-                    printf '%s\n' "$last" > "$state"
-                else
-                    rm -f "$state"
-                fi
-                exit 1
-            fi
-        fi
-    ) 8>"$state.lock"
-    rm -f "$tmp"
-    trap - 0 1 2 15
-}
-
-watch() {
-    direction=$1
-    target=$2
-    destination=$3
-    lock="$runtime/wayland-clipboard-sync.$direction.lock"
-    export XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY="$target"
-
-    exec 9>"$lock"
-    flock -n 9 || exit 0
-    while true; do
-        wl-paste --watch "$0" apply "$destination" || true
-        sleep 1
-    done
-}
-
-case "${1:-}" in
-    apply)
-        apply "$2"
-        ;;
-    outer)
-        watch outer "$outer" "$nested"
-        ;;
-    nested)
-        watch nested "$nested" "$outer"
-        ;;
-esac
-EOF
-chmod 755 ~/.local/bin/wayland-clipboard-sync
-
-Current Hyprland reads `~/.config/hypr/hyprland.lua` (it generates a full
-default on first launch). Append the two clipboard watchers to it:
-
-```sh
-mkdir -p ~/.config/hypr
-cat >> ~/.config/hypr/hyprland.lua <<'EOF'
-
--- Native Android clipboard <-> outer compositor <-> nested Hyprland.
-hl.on("hyprland.start", function ()
-  hl.exec_cmd("~/.local/bin/wayland-clipboard-sync outer")
-  hl.exec_cmd("~/.local/bin/wayland-clipboard-sync nested")
-end)
-EOF
-```
-
-On older Hyprland releases that still read `hyprland.conf`, append instead:
-
-```sh
-cat >> ~/.config/hypr/hyprland.conf <<'EOF'
-# Native Android clipboard <-> outer compositor <-> nested Hyprland.
-exec-once = ~/.local/bin/wayland-clipboard-sync outer
-exec-once = ~/.local/bin/wayland-clipboard-sync nested
-EOF
-```
-
-Start a new session after installing the bridge. Text copied in Android should
-be visible to `wl-paste` inside Hyprland, and text copied with `wl-copy` inside
-Hyprland should be pasteable in Android apps.
-
-## 9. Verify
+## 8. Verify
 
 Inside a `foot` terminal in the desktop:
 
