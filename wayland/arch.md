@@ -99,7 +99,8 @@ Enter Arch:
 su -c 'sh /data/local/tmp/arch_shell.sh'
 ```
 
-Sections 4–6 run inside Arch as root.
+Sections 4–6 run inside Arch as root, except where a step explicitly
+switches to the desktop user with `su - arata` (return with `exit`).
 
 ## 4. Configure Arch
 
@@ -185,6 +186,13 @@ pacman -S --needed kitty dolphin hyprlauncher pipewire pipewire-pulse \
   they need the session bus that `dbus-run-session` provides in the launcher.
 - `waybar` is the status bar.
 
+The configuration files below belong to the desktop user, so switch to it
+first (this shell stays `arata` until the DRM shim section says to exit):
+
+```sh
+su - arata
+```
+
 A minimal status bar configuration:
 
 ```sh
@@ -221,7 +229,8 @@ watchers reconnect after compositor recreation, and per-direction locks prevent
 duplicate instances. Do not run the older `/tmp/android-clip`/`clipin` polling
 bridge alongside these watchers.
 
-Inside Arch as `arata`, install `wl-clipboard` and `flock`, then create the bridge:
+Still as `arata`, install `wl-clipboard` and `flock`, then create the bridge
+(`sudo` asks for the `arata` password):
 
 ```sh
 sudo pacman -S --needed wl-clipboard util-linux
@@ -329,8 +338,9 @@ patching Aquamarine.
 
 ### DRM authentication shim
 
-Create the shim source at a fixed path, compile it, and remove Hyprland's file
-capability so the dynamic loader honors `LD_PRELOAD`:
+Back in the root shell (`exit` from `arata`), create the shim source at a fixed
+path, compile it, and remove Hyprland's file capability so the dynamic loader
+honors `LD_PRELOAD`:
 
 ```sh
 cat > /tmp/drm_auth_shim.c <<'EOF'
