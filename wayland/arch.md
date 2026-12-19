@@ -404,12 +404,12 @@ translation faults appear under heavy tiling, raise the initial value again.
 `zwp_linux_dmabuf_v1` instead of `wl_shm`. On kbase the WSI keeps the
 CPU-visible shm path unless this switch is set, so every present costs a
 full-frame readback and copy. `glmark2-wayland` at 1280x720 measured about
-240 fps with `wl_shm` and 1131 fps with dmabuf (0.89 ms per frame; PanVK's
-own present counter read 1070-1320 fps), and the full glmark2 suite ran
-clean with most scenes between 1000 and 1700 fps. The X11 guides use
-Termux:X11's raw-DRI3 transport instead, which is why X11 never showed this
-cost. `PANVK_FPS_LOG=<file>` writes PanVK's per-second present statistics
-if the frame rate needs to be checked again.
+370 fps with `wl_shm` and 1434 fps with dmabuf in the `build` scene
+(0.70 ms per frame; PanVK's own present counter read 1400-1740 fps), and
+the full glmark2 suite ran clean with most light scenes between 1400 and
+1780 fps. The X11 guides use Termux:X11's raw-DRI3 transport instead, which
+is why X11 never showed this cost. `PANVK_FPS_LOG=<file>` writes PanVK's
+per-second present statistics if the frame rate needs to be checked again.
 
 ## 7. Create the Termux session launcher
 
@@ -611,9 +611,10 @@ glmark2-wayland
 `glxinfo`, or outer-X11 test is part of this guide. Run it inside `foot` as the
 desktop user, with Hyprland's nested socket in `WAYLAND_DISPLAY` (usually
 `wayland-1`), not the Android backend's `/tmp/wayland-android/wayland-0`.
-At 1280x720 the `build` scene should stay above 1000 fps; if it sits near
-240 fps, the session is missing `PANVK_KBASE_DRI3=1` (see the session
-environment above) and every present is being read back through `wl_shm`.
+At 1280x720 the `build` scene should stay well above 1000 fps; if it sits
+in the low hundreds, the session is missing `PANVK_KBASE_DRI3=1` (see the
+session environment above) and every present is being read back through
+`wl_shm`.
 If it reports `Could not initialize canvas`, verify that socket first:
 
 ```sh
