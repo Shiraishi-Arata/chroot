@@ -421,6 +421,10 @@ HOST_RUNTIME=/data/data/$PACKAGE/cache/wayland-runtime
 GUEST_RUNTIME=$CH/tmp/wayland-android
 ism() { grep -q " $1 " /proc/mounts; }
 
+# A previous session may still be running: its Hyprland keeps the old
+# Wayland sockets and can steal the display from the new one. End it first.
+"$BB" chroot "$CH" /bin/sh -c "pkill -9 -f start-hyprland; pkill -9 -x Hyprland; sleep 0.5; rm -f /tmp/runtime-*/wayland-* /tmp/runtime-*/wayland-*.lock" 2>/dev/null || true
+
 if [ -d "$HOST_RUNTIME" ]; then
   find "$HOST_RUNTIME" -maxdepth 1 -name 'wayland-*' -delete
 fi
