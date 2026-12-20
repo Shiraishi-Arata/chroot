@@ -443,12 +443,11 @@ if host_running && [ "$restart" = 0 ]; then
 else
   started_host=1
   if host_running; then "$BB" pkill -x wayland-host; sleep 1; fi
-  # app_process has no APK native-library path: stage the compositor library.
-  if [ ! -f "$HOSTLIBS/libwldroid-compositor.so" ] || [ "$APK" -nt "$HOSTLIBS/libwldroid-compositor.so" ]; then
-    mkdir -p "$HOSTLIBS"
-    "$BB" unzip -o -j "$APK" "lib/*/libwldroid-compositor.so" -d "$HOSTLIBS" >/dev/null
-    chmod -R a+rX "$HOSTLIBS"
-  fi
+  # app_process has no APK native-library path: stage the compositor library
+  # from the installed APK (always, so an updated APK never leaves a stale one).
+  mkdir -p "$HOSTLIBS"
+  "$BB" unzip -o -j "$APK" "lib/*/libwldroid-compositor.so" -d "$HOSTLIBS" >/dev/null
+  chmod -R a+rX "$HOSTLIBS"
   # A fresh host means no session is left; its sockets are stale.
   find "$HOST_RUNTIME" -maxdepth 1 -name 'wayland-*' -delete 2>/dev/null || true
   CLASSPATH="$APK" LD_LIBRARY_PATH="$HOSTLIBS" nohup setsid \
@@ -463,7 +462,7 @@ fi
 start_desktop=0
 if [ "$started_host" = 1 ] || [ "$restart" = 1 ] || ! hypr_running || ! host_attached; then
   start_desktop=1
-  in_chroot "pkill -9 -f start-hyprland; pkill -9 -x Hyprland; sleep 0.5; rm -f /tmp/runtime-*/wayland-* /tmp/runtime-*/wayland-*.lock" 2>/dev/null || true
+  in_chroot "pkill -9 -x Hyprland; pkill -9 -f '[s]tart-hyprland'; sleep 0.5; rm -f /tmp/runtime-*/wayland-* /tmp/runtime-*/wayland-*.lock" 2>/dev/null || true
 fi
 
 am start --user 0 -n "$PACKAGE/$ACTIVITY" >/dev/null
