@@ -403,9 +403,13 @@ for reinstallation after a Mesa upgrade.
 
 ## 6. Install the native Wayland launcher
 
-This is the complete launcher. It starts the Android display/input backend,
-binds its Wayland socket into the chroot, and starts Hyprland with PanVK. There is
-no repository shell-script dependency.
+This is the complete launcher. It reuses the long-lived Wayland session host
+(starting it only when needed), binds its Wayland socket into the chroot, and
+starts Hyprland with PanVK. The host is a separate process, so the session and
+Hyprland survive display restarts and Termux:Compositor updates: rerunning the
+script reattaches the display to the running session instead of restarting it.
+Pass `--restart` to end the session and start a fresh desktop. There is no
+repository shell-script dependency.
 
 ```sh
 su -c 'cat > /data/local/tmp/start_arch_native_wayland.sh' <<'EOF'
@@ -419,15 +423,49 @@ PACKAGE=com.termux.compositor
 ACTIVITY=com.termux.compositor.MainActivity\$NativeWayland
 HOST_RUNTIME=/data/data/$PACKAGE/cache/wayland-runtime
 GUEST_RUNTIME=$CH/tmp/wayland-android
+HOSTLIBS=/data/local/tmp/wayland-host-libs
+APK=$(pm path "$PACKAGE" | head -1 | sed 's/package://')
 ism() { grep -q " $1 " /proc/mounts; }
+in_chroot() { "$BB" chroot "$CH" /bin/sh -c "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; $1"; }
+host_running() { "$BB" pgrep -x wayland-host >/dev/null 2>&1; }
+hypr_running() { in_chroot "pgrep -x Hyprland" >/dev/null 2>&1; }
+host_clients() { sed -n 's/^clients=//p' "$HOST_RUNTIME/session.status" 2>/dev/null; }
+host_attached() { [ -n "$(host_clients)" ] && [ "$(host_clients)" -gt 0 ] 2>/dev/null; }
 
-# A previous session may still be running: its Hyprland keeps the old
-# Wayland sockets and can steal the display from the new one. End it first.
-"$BB" chroot "$CH" /bin/sh -c "pkill -9 -f start-hyprland; pkill -9 -x Hyprland; sleep 0.5; rm -f /tmp/runtime-*/wayland-* /tmp/runtime-*/wayland-*.lock" 2>/dev/null || true
+restart=0
+if [ "${1:-}" = "--restart" ]; then restart=1; fi
 
-if [ -d "$HOST_RUNTIME" ]; then
-  find "$HOST_RUNTIME" -maxdepth 1 -name 'wayland-*' -delete
+# The Wayland host is a separate long-lived process, like the X server in
+# Termux. Reuse it when it runs: the session and Hyprland keep running across
+# display restarts and Termux:Compositor updates.
+if host_running && [ "$restart" = 0 ]; then
+  started_host=0
+else
+  started_host=1
+  if host_running; then "$BB" pkill -x wayland-host; sleep 1; fi
+  # app_process has no APK native-library path: stage the compositor library.
+  if [ ! -f "$HOSTLIBS/libwldroid-compositor.so" ] || [ "$APK" -nt "$HOSTLIBS/libwldroid-compositor.so" ]; then
+    mkdir -p "$HOSTLIBS"
+    "$BB" unzip -o -j "$APK" "lib/*/libwldroid-compositor.so" -d "$HOSTLIBS" >/dev/null
+    chmod -R a+rX "$HOSTLIBS"
+  fi
+  # A fresh host means no session is left; its sockets are stale.
+  find "$HOST_RUNTIME" -maxdepth 1 -name 'wayland-*' -delete 2>/dev/null || true
+  CLASSPATH="$APK" LD_LIBRARY_PATH="$HOSTLIBS" nohup setsid \
+    /system/bin/app_process -Xnoimage-dex2oat / --nice-name=wayland-host \
+    com.termux.compositor.CmdEntryPoint -wayland \
+    >/data/local/tmp/wayland-host.log 2>&1 </dev/null &
 fi
+
+# Hyprland restarts only when it lost its display (fresh host, no attached
+# client) or on request; a running desktop is reused and just gets its
+# display back.
+start_desktop=0
+if [ "$started_host" = 1 ] || [ "$restart" = 1 ] || ! hypr_running || ! host_attached; then
+  start_desktop=1
+  in_chroot "pkill -9 -f start-hyprland; pkill -9 -x Hyprland; sleep 0.5; rm -f /tmp/runtime-*/wayland-* /tmp/runtime-*/wayland-*.lock" 2>/dev/null || true
+fi
+
 am start --user 0 -n "$PACKAGE/$ACTIVITY" >/dev/null
 
 ism "$CH/dev"     || "$BB" mount --bind /dev "$CH/dev"
@@ -455,6 +493,11 @@ mkdir -p "$GUEST_RUNTIME"
 ism "$GUEST_RUNTIME" || "$BB" mount --bind "$HOST_RUNTIME" "$GUEST_RUNTIME"
 chmod 711 "$HOST_RUNTIME"
 chmod 666 "$HOST_RUNTIME/wayland-0"
+
+if [ "$start_desktop" = 0 ]; then
+  printf '%s\n' 'Wayland session already running: display reattached.'
+  exit 0
+fi
 
 rm -f "$CH/etc/resolv.conf"
 printf '%s\n' 'nameserver 1.1.1.1' > "$CH/etc/resolv.conf"
