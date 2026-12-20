@@ -534,6 +534,9 @@ unset LIBGL_ALWAYS_SOFTWARE LIBGL_KOPPER_DISABLE
 unset MESA_GL_VERSION_OVERRIDE MESA_GLSL_VERSION_OVERRIDE
 export MESA_LOADER_DRIVER_OVERRIDE=zink
 export GALLIUM_DRIVER=zink
+# Avoid stale per-stage CSF descriptor tables (Minecraft/UI corruption).
+# The driver enables this optimization unless it is explicitly disabled.
+export PANVK_CSF_DESC_DIRTY=0
 export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/panfrost_icd.aarch64.json
 export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
 # Mali-G610: cap the tiler heap at 400 MiB per Vulkan context, but commit
