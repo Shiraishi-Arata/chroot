@@ -430,7 +430,11 @@ in_chroot() { "$BB" chroot "$CH" /bin/sh -c "export PATH=/usr/local/sbin:/usr/lo
 host_running() { "$BB" pgrep -x wayland-host >/dev/null 2>&1; }
 hypr_running() { in_chroot "pgrep -x Hyprland" >/dev/null 2>&1; }
 host_clients() { sed -n 's/^clients=//p' "$HOST_RUNTIME/session.status" 2>/dev/null; }
-host_attached() { [ -n "$(host_clients)" ] && [ "$(host_clients)" -gt 0 ] 2>/dev/null; }
+host_attached() {
+  # Only trust the status file of the host that is running now.
+  [ "$(sed -n 's/^pid=//p' "$HOST_RUNTIME/session.status" 2>/dev/null)" = "$("$BB" pgrep -x wayland-host | head -1)" ] || return 1
+  [ -n "$(host_clients)" ] && [ "$(host_clients)" -gt 0 ] 2>/dev/null
+}
 
 restart=0
 if [ "${1:-}" = "--restart" ]; then restart=1; fi
