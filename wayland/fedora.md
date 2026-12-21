@@ -165,8 +165,7 @@ it.
 ### D-Bus machine ID and service accounts
 
 ```sh
-[ "$(wc -c < /etc/machine-id 2>/dev/null || echo 0)" -ge 32 ] \
-  || tr -d - < /proc/sys/kernel/random/uuid > /etc/machine-id
+[ -s /etc/machine-id ] || od -An -N16 -tx1 /dev/urandom | tr -d " \n" > /etc/machine-id
 systemd-sysusers
 ```
 
@@ -417,8 +416,7 @@ printf '%s\n' 'nameserver 1.1.1.1' > "$CH/etc/resolv.conf"
 
 "$BB" chroot "$CH" /bin/sh -c '
   export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-  [ "$(wc -c < /etc/machine-id 2>/dev/null || echo 0)" -ge 32 ] \
-    || tr -d - < /proc/sys/kernel/random/uuid > /etc/machine-id
+  [ -s /etc/machine-id ] || od -An -N16 -tx1 /dev/urandom | tr -d " \n" > /etc/machine-id
   rm -f /run/dbus/pid /var/run/dbus/pid
   mkdir -p /run/dbus
   dbus-daemon --system --fork'
@@ -648,7 +646,7 @@ The launcher writes `nameserver 1.1.1.1` and creates a machine ID when needed.
 Repair the machine ID manually as Fedora root:
 
 ```sh
-tr -d - < /proc/sys/kernel/random/uuid > /etc/machine-id
+od -An -N16 -tx1 /dev/urandom | tr -d " \n" > /etc/machine-id
 systemd-sysusers
 ```
 
