@@ -365,7 +365,8 @@ chmod 755 ~/.local/bin/wayland-clipboard-sync
 ```sh
 mkdir -p ~/.config/sway
 cat > ~/.config/sway/config <<'EOF'
-set $mod Mod4
+# Alt is the modifier: Super is awkward on Android keyboards.
+set $mod Mod1
 set $term foot
 font pango:DejaVu Sans Mono 9
 
@@ -748,6 +749,19 @@ su -c 'am force-stop com.termux.compositor'
 Sway must run nested, not on a DRM device. Check that the session script sets
 `WLR_BACKENDS=wayland`, and that `WAYLAND_DISPLAY` points at the bound Android
 socket before starting it.
+
+### Keyboard input does nothing
+
+The session modifier is Alt (`$mod Mod1` in `~/.config/sway/config`); Super is
+awkward on Android keyboards. Check that Sway sees a keyboard at all:
+
+```sh
+swaymsg -t get_inputs
+```
+
+If no keyboard is listed, the outer compositor is not forwarding input: make
+sure the session is attached and the Termux:Compositor window has focus. To
+see raw key events, install `wev` and run it in `foot`.
 
 ### Sway fails to create a renderer
 
