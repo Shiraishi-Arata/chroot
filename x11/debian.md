@@ -31,7 +31,7 @@ pkg update
 pkg install x11-repo
 pkg install root-repo
 pkg install tur-repo
-pkg install termux-x11-nightly pulseaudio pulseaudio-utils wget tar tsu virglrenderer virglrenderer-android
+pkg install termux-x11-nightly pulseaudio wget tar tsu virglrenderer virglrenderer-android
 ```
 
 ## 2. Download the archives

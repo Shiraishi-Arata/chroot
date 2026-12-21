@@ -32,7 +32,7 @@ Run as the normal Termux user:
 pkg update
 pkg install x11-repo
 pkg install root-repo
-pkg install termux-x11-nightly pulseaudio pulseaudio-utils wget tar tsu
+pkg install termux-x11-nightly pulseaudio wget tar tsu
 ```
 
 ## 2. Download the Fedora rootfs
