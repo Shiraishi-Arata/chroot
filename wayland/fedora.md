@@ -146,11 +146,21 @@ launcher if you use another name.
 
 ```sh
 passwd
-useradd -m -G wheel,audio,video,aid_inet,aid_net_raw -s /bin/bash arata
+useradd -M -G wheel,audio,video,aid_inet,aid_net_raw -s /bin/bash arata
 passwd arata
+mkdir -p /home/arata
+cp -a /etc/skel/. /home/arata/
+chown -R arata:arata /home/arata
+chmod 700 /home/arata
 printf '%s\n' '%wheel ALL=(ALL:ALL) ALL' > /etc/sudoers.d/10-wheel
 chmod 440 /etc/sudoers.d/10-wheel
 ```
+
+Fedora's `login.defs` sets `CREATE_HOME yes`, and `useradd -m` fails to copy
+`/etc/skel` on most Android kernels with `useradd: /etc/skel/.bash_profile: Bad
+file descriptor`. The kernel lacks the newer xattr syscall the copy path tries,
+and the skel files end up empty. `-M` plus the explicit home directory avoids
+it.
 
 ### D-Bus machine ID and service accounts
 
