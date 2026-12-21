@@ -187,6 +187,51 @@ wlroots compositor that runs nested in another Wayland session with
 `WLR_BACKENDS=wayland`. Do not install distribution Vulkan drivers that
 conflict with the custom PanVK package; the launcher selects PanVK explicitly.
 
+### Patched wlroots for GPU rendering
+
+Stock wlroots 0.20 requires a DRM render node and matches it against the
+Vulkan device. Mali through `mali_kbase` exposes no DRM node, so renderer
+creation fails. Worse, Rockchip vendor kernels enable
+`CONFIG_DRM_IGNORE_IOTCL_PERMIT`, which turns the `AUTH_MAGIC` probe in
+`drmIsMaster()` into a kernel oops. Build the patched runtime from
+[Shiraishi-Arata/wlroots](https://github.com/Shiraishi-Arata/wlroots), whose
+`main` branch contains upstream 0.20.2 plus the required patch. These fixed
+paths require no patch-file download:
+
+```sh
+dnf install -y 'dnf-command(builddep)' meson ninja-build gcc git \
+  vulkan-headers vulkan-loader-devel glslang
+dnf config-manager setopt fedora-source.enabled=1 updates-source.enabled=1
+dnf builddep -y wlroots
+git clone --depth 1 --branch main https://github.com/Shiraishi-Arata/wlroots.git /tmp/wlroots-nested
+meson setup /tmp/wlroots-nested/build /tmp/wlroots-nested --prefix=/usr --buildtype=release -Dexamples=false -Dwerror=false
+ninja -C /tmp/wlroots-nested/build
+ninja -C /tmp/wlroots-nested/build install
+ldconfig
+```
+
+`dnf builddep` installs the same build dependencies Fedora uses for its
+`wlroots` package, so the list cannot drift from the distribution's. The
+explicit packages add what the Vulkan renderer needs: `vulkan-loader-devel`
+and `vulkan-headers` for the loader and headers, and `glslang` for its shader
+compiler. Without `glslang`, Meson silently leaves the Vulkan renderer out.
+The Meson summary must list `vulkan-renderer: YES` before `ninja` runs.
+
+The patch lets the Vulkan renderer pair PanVK with the Rockchip render node,
+and guards the `drmIsMaster()` calls so render nodes never issue `AUTH_MAGIC`.
+
+Install the small `drmAuthMagic()` shim as a safety net and remove sway's
+`cap_sys_nice` file capability, which forces the dynamic loader to ignore
+`LD_PRELOAD`:
+
+```sh
+wget https://raw.githubusercontent.com/Shiraishi-Arata/chroot/main/patches/drm_auth_shim.c -O /tmp/drm_auth_shim.c
+gcc -shared -fPIC -O2 -o /usr/local/lib/libdrm_auth_shim.so /tmp/drm_auth_shim.c -ldl
+rm /tmp/drm_auth_shim.c
+setcap -r /usr/bin/sway
+getcap /usr/bin/sway   # must print nothing
+```
+
 ### SELinux
 
 The chroot runs under Android's SELinux policy, not Fedora's. If a package
@@ -494,6 +539,14 @@ export PANVK_KBASE_DRI3=1
 export MESA_LOG_FILE_AUTO=1
 # Run Sway nested in the Android Wayland session instead of taking DRM.
 export WLR_BACKENDS=wayland
+# Use the Vulkan renderer: the EGL path cannot pick the PanVK device on
+# kbase, and the patched wlroots from section 4 makes Vulkan work.
+export WLR_RENDERER=vulkan
+
+# Safety net for the Rockchip DRM kernel bug: drmAuthMagic() on a non-master
+# fd oopses the kernel (CONFIG_DRM_IGNORE_IOTCL_PERMIT). The shim logs and
+# short-circuits it. Requires sway to have no file capabilities.
+export LD_PRELOAD=/usr/local/lib/libdrm_auth_shim.so
 
 exec dbus-run-session sway
 SWAY_EOF
@@ -695,6 +748,23 @@ su -c 'am force-stop com.termux.compositor'
 Sway must run nested, not on a DRM device. Check that the session script sets
 `WLR_BACKENDS=wayland`, and that `WAYLAND_DISPLAY` points at the bound Android
 socket before starting it.
+
+### Sway fails to create a renderer
+
+`Failed to create renderer` after `Could not match drm and vulkan device`
+means the stock wlroots library is in use, or the session script lost
+`WLR_RENDERER=vulkan`. Check both:
+
+```sh
+grep WLR_RENDERER ~/.start_sway.sh
+strings /usr/lib64/libwlroots-*.so | grep -c 'Using non-matching physical device'
+```
+
+A count of `0` means a `wlroots` package upgrade replaced the patched build;
+rebuild it as in section 4. Earlier lines such as `DRI2: failed to load
+driver` and `ZINK: failed to choose pdev` come from the EGL attempt that the
+Vulkan renderer avoids. To get a session running before rebuilding, set
+`WLR_RENDERER=pixman` in `~/.start_sway.sh`.
 
 ### Rendering falls back to software
 
