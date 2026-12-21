@@ -759,10 +759,23 @@ socket before starting it.
 ### Keyboard input does nothing
 
 The session modifier is Alt (`$mod Mod1`); Super is awkward on Android
-keyboards, and `Mod4+Return`/`Mod4+d` are bound as a fallback. The on-screen
-modifier buttons (Alt, Super) are hold buttons: keep one finger on the
-modifier while tapping the second key, or the second key arrives alone. A
-terminal is started at login, so typing can be tested there directly.
+keyboards, and `Mod4+Return`/`Mod4+d` are bound as a fallback. A terminal is
+started at login, so typing can be tested there directly.
+
+First check which config Sway really loaded:
+
+```sh
+swaymsg -t get_config | head -n 2
+```
+
+If it prints `Default config for sway`, the config from section 6 was never
+installed and the modifier is Super, not Alt.
+
+The extra-keys Alt/Ctrl/Super buttons only set the modifier state of the next
+key event; they do not send a modifier key press, so Sway bindings that need
+Alt or Super do not fire from them. The custom control Super button does send
+a real Super key press, but it is a hold button: keep one finger on it while
+tapping the second key.
 
 Check that Sway sees a keyboard at all:
 
