@@ -35,12 +35,14 @@ pkg install root-repo
 pkg install termux-x11-nightly pulseaudio wget tar tsu
 ```
 
-## 2. Download the Fedora rootfs
+## 2. Download the archives
 
 ```sh
 mkdir -p ~/chroot-setup
 cd ~/chroot-setup
+
 wget https://github.com/Shiraishi-Arata/chroot/releases/download/rootfs/fedora-45-aarch64-rootfs.tar.gz
+wget https://github.com/Shiraishi-Arata/chroot/releases/download/panvk/panvk-chromium_fedora_aarch64.tar.gz
 sha256sum fedora-45-aarch64-rootfs.tar.gz
 ```
 
@@ -64,6 +66,12 @@ Extraction as root preserves file ownership and permissions. Check the result:
 ```sh
 su -c 'test -x /data/local/tmp/chrootFedora/bin/bash'
 su -c 'cat /data/local/tmp/chrootFedora/etc/os-release'
+```
+
+Copy the PanVK package into the new rootfs for the later driver step:
+
+```sh
+su -c 'cp /data/data/com.termux/files/home/chroot-setup/panvk-chromium_fedora_aarch64.tar.gz /data/local/tmp/chrootFedora/root/'
 ```
 
 ## 4. Create the root-shell launcher
@@ -198,26 +206,22 @@ installs `selinux-policy`, disable Fedora's relabeling:
 
 Do not run `restorecon` inside the chroot.
 
-## 6. Install Fedora PanVK
+## 6. Install the custom PanVK/Zink stack
 
-Still inside Fedora as root, download the Fedora package and install it:
+Still inside Fedora as root, extract the native package and refresh the dynamic
+linker cache:
 
 ```sh
 cd /root
-wget https://github.com/Shiraishi-Arata/chroot/releases/download/panvk/panvk-chromium_fedora_aarch64.tar.gz
 tar -xzf panvk-chromium_fedora_aarch64.tar.gz -C /
 ldconfig
 ```
 
-The package installs the complete PanVK, Zink, EGL, and GLX stack and the
-PanVK ICD manifest under `/usr`. Its SHA-256 is
-`6c48a7df829d44d076983e162a2a1f25ab7078055aa4fe5d639d00aad4195481`; a rebuilt
-asset has a different value. No checksum file is published, so verification is
-manual.
-
-Keep the archive for reinstallation after a Fedora Mesa upgrade. The package is
-built by the `fedora-45` job in the
-[Mesa fork's CI](https://github.com/Shiraishi-Arata/mesa-for-android-container/actions/workflows/build-check.yml).
+The package installs the complete PanVK, Zink, EGL, and GLX stack under
+`/usr/lib64` and the PanVK ICD manifest under `/usr/share/vulkan/icd.d/`. The
+session launcher below selects that ICD explicitly. No checksum verification is
+performed. Keep the archive for reinstallation if a later Fedora Mesa upgrade
+replaces these files.
 
 Exit the Fedora root shell and return to Termux:
 

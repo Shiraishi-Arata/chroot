@@ -24,7 +24,7 @@ release. It targets Mali-G610 MC4 and the same driver family as the main
   signature conflict with the stock app, uninstall the stock app first; that
   removes its settings.
 
-## 1. Prepare Termux and download the rootfs
+## 1. Prepare Termux and download the archives
 
 Run as the normal Termux user:
 
@@ -35,6 +35,7 @@ pkg install pulseaudio wget tar tsu
 mkdir -p ~/chroot-setup
 cd ~/chroot-setup
 wget https://github.com/Shiraishi-Arata/chroot/releases/download/rootfs/fedora-45-aarch64-rootfs.tar.gz
+wget https://github.com/Shiraishi-Arata/chroot/releases/download/panvk/panvk-chromium_fedora_aarch64.tar.gz
 sha256sum fedora-45-aarch64-rootfs.tar.gz
 ```
 
@@ -54,6 +55,7 @@ su -c 'mkdir -p /data/local/tmp/chrootFedora'
 su -c '/system/xbin/bb tar -xpzf /data/data/com.termux/files/home/chroot-setup/fedora-45-aarch64-rootfs.tar.gz -C /data/local/tmp/chrootFedora'
 su -c 'test -x /data/local/tmp/chrootFedora/bin/bash'
 su -c 'cat /data/local/tmp/chrootFedora/etc/os-release'
+su -c 'cp /data/data/com.termux/files/home/chroot-setup/panvk-chromium_fedora_aarch64.tar.gz /data/local/tmp/chrootFedora/root/'
 ```
 
 Extraction as root preserves ownership and permissions.
@@ -177,24 +179,17 @@ Do not run `restorecon` inside the chroot.
 
 ## 5. Install PanVK
 
-Still inside Fedora as root, download the Fedora package and install it:
+Still inside Fedora as root:
 
 ```sh
 cd /root
-wget https://github.com/Shiraishi-Arata/chroot/releases/download/panvk/panvk-chromium_fedora_aarch64.tar.gz
 tar -xzf panvk-chromium_fedora_aarch64.tar.gz -C /
 ldconfig
 ```
 
-The package installs the complete PanVK, Zink, EGL, and GLX stack and the
-PanVK ICD manifest under `/usr`. Its SHA-256 is
-`6c48a7df829d44d076983e162a2a1f25ab7078055aa4fe5d639d00aad4195481`; a rebuilt
-asset has a different value. No checksum file is published, so verification is
-manual.
-
-Keep the archive for reinstallation after a Fedora Mesa upgrade. The package is
-built by the `fedora-45` job in the
-[Mesa fork's CI](https://github.com/Shiraishi-Arata/mesa-for-android-container/actions/workflows/build-check.yml).
+The package installs PanVK under `/usr/lib64` and its ICD manifest under
+`/usr/share/vulkan/icd.d/`. Keep `/root/panvk-chromium_fedora_aarch64.tar.gz`
+for reinstallation after a Mesa upgrade.
 
 ## 6. Configure Sway and the clipboard bridge
 
