@@ -80,7 +80,9 @@ ism "$CH/dev/shm" || "$BB" mount -t tmpfs -o size=2G,mode=1777 tmpfs "$CH/dev/sh
 mkdir -p "$CH/sdcard"
 ism "$CH/sdcard"  || "$BB" mount --bind /sdcard "$CH/sdcard"
 mkdir -p "$CH/tmp"
-ism "$CH/tmp"     || "$BB" mount --bind "$TTMP" "$CH/tmp"
+# $CH/tmp is itself a mount point of the chroot image, so check for the
+# Termux tmp bind specifically instead of "is anything mounted here".
+grep -qF "$TTMP $CH/tmp" /proc/mounts || "$BB" mount --bind "$TTMP" "$CH/tmp"
 chmod 1777 "$CH/tmp"
 
 rm -f "$CH/etc/resolv.conf"
@@ -469,7 +471,7 @@ if [ "$started_host" = 1 ] || [ "$restart" = 1 ] || ! hypr_running || ! host_att
   in_chroot "pkill -9 -x Hyprland; pkill -9 -f '[s]tart-hyprland'; sleep 0.5; rm -f /tmp/runtime-*/wayland-* /tmp/runtime-*/wayland-*.lock" 2>/dev/null || true
 fi
 
-am start --user 0 -n "$PACKAGE/$ACTIVITY" >/dev/null
+am start --user 0 -f 0x10000000 -n "$PACKAGE/$ACTIVITY" >/dev/null
 
 ism "$CH/dev"     || "$BB" mount --bind /dev "$CH/dev"
 ism "$CH/dev/pts" || "$BB" mount -t devpts devpts "$CH/dev/pts"
@@ -479,7 +481,7 @@ mkdir -p "$CH/dev/shm"
 ism "$CH/dev/shm" || "$BB" mount -t tmpfs -o size=256M,mode=1777 tmpfs "$CH/dev/shm"
 mkdir -p "$CH/sdcard"
 ism "$CH/sdcard"  || "$BB" mount --bind /sdcard "$CH/sdcard"
-ism "$CH/tmp"     || "$BB" mount --bind "$TTMP" "$CH/tmp"
+grep -qF "$TTMP $CH/tmp" /proc/mounts || "$BB" mount --bind "$TTMP" "$CH/tmp"
 chmod 1777 "$CH/tmp"
 
 count=0
@@ -493,7 +495,8 @@ while [ ! -S "$HOST_RUNTIME/wayland-0" ]; do
 done
 
 mkdir -p "$GUEST_RUNTIME"
-ism "$GUEST_RUNTIME" || "$BB" mount --bind "$HOST_RUNTIME" "$GUEST_RUNTIME"
+# The guest path already exists on the chroot image, so match the actual bind.
+grep -qF "$HOST_RUNTIME $GUEST_RUNTIME" /proc/mounts || "$BB" mount --bind "$HOST_RUNTIME" "$GUEST_RUNTIME"
 chmod 711 "$HOST_RUNTIME"
 chmod 666 "$HOST_RUNTIME/wayland-0"
 
@@ -690,7 +693,18 @@ test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
 
 ### Reinstall PanVK after a Mesa upgrade
 
-From the Arch root shell:
+A `pacman` Mesa upgrade installs its own libraries next to the custom ones
+without removing them, so the EGL driver can silently load the distribution
+build. Check what is actually loaded:
+
+```sh
+ls /usr/lib/libgallium-*.so
+ldd /usr/lib/libEGL_mesa.so.0.0.0 | grep gallium
+```
+
+Only the custom library from this guide's archive (currently
+`libgallium-27.0.0-devel.so`) must be listed. If a distribution
+`libgallium-26.*` appears, reinstall the archive from the Arch root shell:
 
 ```sh
 cd /root

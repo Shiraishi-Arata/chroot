@@ -437,16 +437,19 @@ export PANVK_KBASE_HEAP_CHUNKS=32,400
 export PANVK_KBASE_HEAP_RENEW_INTERVAL=0
 export PANVK_KBASE_HEAP_RENEW_WORK=0
 
-# First run: create a sway config that uses Alt as the modifier (Super is
-# awkward on Android keyboards) and sizes the output window.
+# First run (or a config that lost its bindings): start from the stock config
+# with Alt as the modifier (Super is awkward on Android keyboards).
 CFG="$HOME/.config/sway/config"
-if [ ! -f "$CFG" ]; then
-  mkdir -p "$(dirname "$CFG")"
+mkdir -p "$(dirname "$CFG")"
+if [ ! -f "$CFG" ] || ! grep -q '^bindsym' "$CFG"; then
+  [ -f "$CFG" ] && cp "$CFG" "$CFG.bak"
   cp /etc/sway/config "$CFG"
   sed -i 's/^set \$mod Mod4/set $mod Mod1/' "$CFG"
-  # Edit to match Termux:X11 Preferences > Output > Display resolution.
-  printf '%s\n' 'output X11-1 mode 1920x1080' >> "$CFG"
 fi
+# Size the output to the Termux:X11 screen (check its real size first, e.g.
+# with a tiny Xlib client: the app preferences are not always honoured).
+grep -q '^output X11-1 mode' "$CFG" || \
+  printf '%s\n' 'output X11-1 mode 1280x720' >> "$CFG"
 
 # Start the clipboard bridge between outer X11 and Wayland.
 grep -qxF 'exec --no-startup-id ~/.local/bin/clipbridge' "$CFG" || \
@@ -517,7 +520,10 @@ if ! kill -0 "$X11PID" 2>/dev/null || [ ! -S "$PREFIX/tmp/.X11-unix/X0" ]; then
   printf '%s\n' 'termux-x11 failed; inspect ~/x11.log' >&2
   exit 1
 fi
-# The X server broadcasts ACTION_START, which opens the display activity.
+# Android may block the background activity launch from that broadcast, so
+# bring the display to the foreground explicitly.
+am start --user 0 -f 0x10000000 \
+  -n com.termux.compositor/com.termux.compositor.MainActivity >/dev/null 2>&1
 
 # PulseAudio runs in Termux and uses Android's AAudio output. The chroot
 # connects to it over TCP; a Unix socket would not be visible in the chroot.
