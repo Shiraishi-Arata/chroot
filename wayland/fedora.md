@@ -775,7 +775,8 @@ The extra-keys Alt/Ctrl/Super buttons only set the modifier state of the next
 key event; they do not send a modifier key press, so Sway bindings that need
 Alt or Super do not fire from them. The custom control Super button does send
 a real Super key press, but it is a hold button: keep one finger on it while
-tapping the second key.
+tapping the second key. If the control layout has no Super button, add one
+from the control editor.
 
 Applications can still be launched from the terminal that starts at login:
 run `wmenu-run`, type the application name, and press Enter.
