@@ -6,10 +6,9 @@ Sway is this guide's compositor; the backend itself is not specific to Fedora
 or Sway. Other distributions can use the same Android socket with their own
 compositor and launch instructions.
 
-The PanVK package used here is the Fedora CI build from
-`mesa-for-android-container` and was tested on Mali-G610 MC4 in the same
-driver family as the main `debian.md`. Other Mali models and Android kernels
-are not guaranteed.
+The PanVK package used here is the Fedora build published in the chroot
+release. It targets Mali-G610 MC4 and the same driver family as the main
+`debian.md`; other Mali models and Android kernels are not guaranteed.
 
 ## Requirements
 
@@ -178,38 +177,24 @@ Do not run `restorecon` inside the chroot.
 
 ## 5. Install PanVK
 
-Still inside Fedora as root. The Fedora build comes from the `fedora-45` job in
-the mesa-for-android-container Build Check workflow:
-<https://github.com/Shiraishi-Arata/mesa-for-android-container/actions/workflows/build-check.yml>
-
-A successful run uploads `mesa_<version>-<hash>_fedora_45_arm64.tar.gz` as a
-workflow artifact (a GitHub account is required to download artifacts). Copy
-it into the chroot from Termux:
-
-```sh
-su -c 'cp ~/chroot-setup/mesa_<version>-<hash>_fedora_45_arm64.tar.gz /data/local/tmp/chrootFedora/root/'
-```
-
-Then, inside Fedora:
+Still inside Fedora as root, download the Fedora package and install it:
 
 ```sh
 cd /root
-tar -xzf mesa_<version>-<hash>_fedora_45_arm64.tar.gz -C /
+wget https://github.com/Shiraishi-Arata/chroot/releases/download/panvk/panvk-chromium_fedora_aarch64.tar.gz
+tar -xzf panvk-chromium_fedora_aarch64.tar.gz -C /
 ldconfig
 ```
 
-Keep the archive for reinstallation after a Fedora Mesa upgrade. To build it
-yourself on Fedora, use the commands from the `fedora-45` CI job:
+The package installs the complete PanVK, Zink, EGL, and GLX stack and the
+PanVK ICD manifest under `/usr`. Its SHA-256 is
+`6c48a7df829d44d076983e162a2a1f25ab7078055aa4fe5d639d00aad4195481`; a rebuilt
+asset has a different value. No checksum file is published, so verification is
+manual.
 
-```sh
-dnf install -y dnf-plugins-core git ccache libarchive-devel
-dnf config-manager setopt fedora-source.enabled=1 updates-source.enabled=1
-dnf builddep -y mesa
-git clone -b custom/panvk-chromium https://github.com/Shiraishi-Arata/mesa-for-android-container.git
-```
-
-Then run the job's `meson setup` and `ninja` commands and install with
-`DESTDIR`.
+Keep the archive for reinstallation after a Fedora Mesa upgrade. The package is
+built by the `fedora-45` job in the
+[Mesa fork's CI](https://github.com/Shiraishi-Arata/mesa-for-android-container/actions/workflows/build-check.yml).
 
 ## 6. Configure Sway and the clipboard bridge
 
@@ -561,7 +546,7 @@ from the Fedora root shell:
 
 ```sh
 cd /root
-tar -xzf mesa_<version>-<hash>_fedora_45_arm64.tar.gz -C /
+tar -xzf panvk-chromium_fedora_aarch64.tar.gz -C /
 ldconfig
 ```
 
