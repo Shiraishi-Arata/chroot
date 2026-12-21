@@ -383,6 +383,7 @@ bindsym $mod+d exec wmenu-run
 bindsym Mod4+Return exec $term
 bindsym Mod4+d exec wmenu-run
 bindsym $mod+Shift+q kill
+bindsym $mod+Shift+c reload
 bindsym $mod+Shift+e exit
 bindsym $mod+h focus left
 bindsym $mod+l focus right
