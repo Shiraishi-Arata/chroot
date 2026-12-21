@@ -16,7 +16,8 @@ not virgl or software-only Mesa.
 - At least 8 GB free in `/data`; more is recommended for applications.
 - BusyBox at `/system/xbin/bb`, with `mount` and `tar` support.
 - Termux from F-Droid or its GitHub releases, not the obsolete Play Store build.
-- The Termux:X11 Android app, matching the `termux-x11-nightly` package.
+- The Termux:Compositor Android app and its companion package, from the
+  [debug build workflow](https://github.com/Shiraishi-Arata/termux-x11/actions/workflows/debug_build.yml).
 - Network access to download the release archives.
 - Root access granted to Termux.
 
@@ -30,9 +31,19 @@ Run as the normal Termux user:
 
 ```sh
 pkg update
-pkg install x11-repo
 pkg install root-repo
-pkg install termux-x11-nightly pulseaudio wget tar tsu
+pkg install pulseaudio wget tar tsu
+```
+
+Download `termux-compositor-universal-debug.apk` and the `termux-companion
+packages` archive from a successful run of the
+[debug build workflow](https://github.com/Shiraishi-Arata/termux-x11/actions/workflows/debug_build.yml),
+install the APK, then install the companion package (the `termux-compositor`
+command comes from it):
+
+```sh
+dpkg -i termux-compositor-*-all.deb
+command -v termux-compositor
 ```
 
 ## 2. Download the archives
@@ -351,22 +362,21 @@ mkdir -p "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 su -c "chown $(id -u):$(id -g) $PREFIX/tmp; chmod 1777 $PREFIX/tmp"
 
-pkill -f com.termux.x11 2>/dev/null
+pkill -f com.termux.compositor 2>/dev/null
 pkill pulseaudio 2>/dev/null
 rm -f "$PREFIX/tmp/.X0-lock" "$PREFIX/tmp/.X11-unix/X0"
 sleep 1
 
-termux-x11 :0 -ac > "$HOME/x11.log" 2>&1 &
+termux-compositor :0 -ac > "$HOME/x11.log" 2>&1 &
 X11PID=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   [ -S "$PREFIX/tmp/.X11-unix/X0" ] && break
   sleep 0.5
 done
 if ! kill -0 "$X11PID" 2>/dev/null || [ ! -S "$PREFIX/tmp/.X11-unix/X0" ]; then
-  printf '%s\n' 'termux-x11 failed; inspect ~/x11.log' >&2
+  printf '%s\n' 'termux-compositor failed; inspect ~/x11.log' >&2
   exit 1
 fi
-am start --user 0 -n com.termux.x11/com.termux.x11.MainActivity >/dev/null 2>&1
 
 # PulseAudio runs in Termux and uses Android's AAudio output. The chroot
 # connects to it over TCP; a Unix socket would not be visible in the chroot.
@@ -569,6 +579,7 @@ Install the language pack (`dnf install glibc-langpack-en`) or use `C.UTF-8`.
 
 ## Sources
 
+- Termux:Compositor: <https://github.com/Shiraishi-Arata/termux-x11>
 - Fedora rootfs: <https://github.com/Shiraishi-Arata/chroot/releases/download/rootfs/fedora-45-aarch64-rootfs.tar.gz>
 - Mesa PanVK fork and Fedora CI build:
   <https://github.com/Shiraishi-Arata/mesa-for-android-container>

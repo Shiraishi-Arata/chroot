@@ -19,8 +19,8 @@ release. It targets Mali-G610 MC4 and the same driver family as the main
 - Root access granted to Termux.
 - The custom Termux:X11 APK with `MainActivity$NativeWayland`. Open the
   [build workflow](https://github.com/Shiraishi-Arata/termux-x11/actions/workflows/debug_build.yml),
-  select the latest successful run, download `termux-x11-universal-debug`,
-  unzip it, and install `termux-x11-universal-debug.apk`. If Android reports a
+  select the latest successful run, download `termux-compositor-universal-debug`,
+  unzip it, and install `termux-compositor-universal-debug.apk`. If Android reports a
   signature conflict with the stock app, uninstall the stock app first; that
   removes its settings.
 
@@ -43,7 +43,7 @@ The archive published with this guide has the SHA-256
 `90ace3b6b3e7744890ecc116455694d33ea104d4084b924ad90965d963e29495`. A rebuilt or
 re-uploaded asset has a different value.
 
-The `termux-x11-nightly` package and an outer X server are not required.
+The companion package and an outer X server are not required.
 
 ## 2. Extract Fedora
 
