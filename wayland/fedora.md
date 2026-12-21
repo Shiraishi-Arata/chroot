@@ -17,7 +17,8 @@ release. It targets Mali-G610 MC4 and the same driver family as the main
 - BusyBox at `/system/xbin/bb` with `mount` and `tar` support.
 - Termux from F-Droid or its GitHub releases.
 - Root access granted to Termux.
-- The custom Termux:X11 APK with `MainActivity$NativeWayland`. Open the
+- The Termux:Compositor Android app with the native Wayland display
+  (`MainActivity$NativeWayland`). Open the
   [build workflow](https://github.com/Shiraishi-Arata/termux-x11/actions/workflows/debug_build.yml),
   select the latest successful run, download `termux-compositor-universal-debug`,
   unzip it, and install `termux-compositor-universal-debug.apk`. If Android reports a
@@ -344,9 +345,13 @@ EOF
 
 ## 7. Create the native Wayland launcher
 
-This launcher starts the Android Wayland host, binds its socket into the
-chroot, and starts Sway with PanVK. Running it again restarts the desktop, so
-save work first.
+This is the complete launcher. It reuses the long-lived Wayland session host
+(starting it only when needed), binds its Wayland socket into the chroot, and
+starts Sway with PanVK. The host is a separate process, so the session and Sway
+survive display restarts and Termux:Compositor updates: rerunning the script
+reattaches the display to the running session instead of restarting it. Pass
+`--restart` to end the session and start a fresh desktop. There is no
+repository shell-script dependency.
 
 ```sh
 su -c 'cat > /data/local/tmp/start_fedora_native_wayland.sh' <<'EOF'
@@ -364,23 +369,47 @@ HOSTLIBS=/data/local/tmp/wayland-host-libs
 APK=$(pm path "$PACKAGE" | head -1 | sed 's/package://')
 ism() { grep -q " $1 " /proc/mounts; }
 in_chroot() { "$BB" chroot "$CH" /bin/sh -c "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; $1"; }
+host_running() { "$BB" pgrep -x wayland-host >/dev/null 2>&1; }
+sway_running() { in_chroot "pgrep -x sway" >/dev/null 2>&1; }
+host_clients() { sed -n 's/^clients=//p' "$HOST_RUNTIME/session.status" 2>/dev/null; }
+host_attached() {
+  # Only trust the status file of the host that is running now.
+  [ "$(sed -n 's/^pid=//p' "$HOST_RUNTIME/session.status" 2>/dev/null)" = "$("$BB" pgrep -x wayland-host | head -1)" ] || return 1
+  [ -n "$(host_clients)" ] && [ "$(host_clients)" -gt 0 ] 2>/dev/null
+}
 
-# Restart the previous desktop and its display host.
-in_chroot "pkill -9 -x sway" 2>/dev/null || true
-"$BB" pkill -x wayland-host 2>/dev/null || true
-sleep 1
+restart=0
+if [ "${1:-}" = "--restart" ]; then restart=1; fi
 
-# app_process has no APK native-library path: stage the compositor library
-# from the installed APK (always, so an updated APK never leaves a stale one).
-mkdir -p "$HOSTLIBS"
-"$BB" unzip -o -j "$APK" "lib/*/libwldroid-compositor.so" -d "$HOSTLIBS" >/dev/null
-chmod -R a+rX "$HOSTLIBS"
-# A fresh host means no session is left; its sockets are stale.
-find "$HOST_RUNTIME" -maxdepth 1 -name 'wayland-*' -delete 2>/dev/null || true
-CLASSPATH="$APK" LD_LIBRARY_PATH="$HOSTLIBS" nohup setsid \
-  /system/bin/app_process -Xnoimage-dex2oat / --nice-name=wayland-host \
-  com.termux.compositor.CmdEntryPoint -wayland \
-  >/data/local/tmp/wayland-host.log 2>&1 </dev/null &
+# The Wayland host is a separate long-lived process, like the X server in
+# Termux. Reuse it when it runs: the session and Sway keep running across
+# display restarts and Termux:Compositor updates.
+if host_running && [ "$restart" = 0 ]; then
+  started_host=0
+else
+  started_host=1
+  if host_running; then "$BB" pkill -x wayland-host; sleep 1; fi
+  # app_process has no APK native-library path: stage the compositor library
+  # from the installed APK (always, so an updated APK never leaves a stale one).
+  mkdir -p "$HOSTLIBS"
+  "$BB" unzip -o -j "$APK" "lib/*/libwldroid-compositor.so" -d "$HOSTLIBS" >/dev/null
+  chmod -R a+rX "$HOSTLIBS"
+  # A fresh host means no session is left; its sockets are stale.
+  find "$HOST_RUNTIME" -maxdepth 1 -name 'wayland-*' -delete 2>/dev/null || true
+  CLASSPATH="$APK" LD_LIBRARY_PATH="$HOSTLIBS" nohup setsid \
+    /system/bin/app_process -Xnoimage-dex2oat / --nice-name=wayland-host \
+    com.termux.compositor.CmdEntryPoint -wayland \
+    >/data/local/tmp/wayland-host.log 2>&1 </dev/null &
+fi
+
+# Sway restarts only when it lost its display (fresh host, no attached
+# client) or on request; a running desktop is reused and just gets its
+# display back.
+start_desktop=0
+if [ "$started_host" = 1 ] || [ "$restart" = 1 ] || ! sway_running || ! host_attached; then
+  start_desktop=1
+  in_chroot "pkill -9 -x sway; pkill -9 -f '[d]bus-run-session sway'; sleep 0.5; rm -f /tmp/runtime-*/wayland-* /tmp/runtime-*/wayland-*.lock" 2>/dev/null || true
+fi
 
 am start --user 0 -f 0x10000000 -n "$PACKAGE/$ACTIVITY" >/dev/null
 
@@ -410,6 +439,11 @@ mkdir -p "$GUEST_RUNTIME"
 grep -qF "$HOST_RUNTIME $GUEST_RUNTIME" /proc/mounts || "$BB" mount --bind "$HOST_RUNTIME" "$GUEST_RUNTIME"
 chmod 711 "$HOST_RUNTIME"
 chmod 666 "$HOST_RUNTIME/wayland-0"
+
+if [ "$start_desktop" = 0 ]; then
+  printf '%s\n' 'Wayland session already running: display reattached.'
+  exit 0
+fi
 
 rm -f "$CH/etc/resolv.conf"
 printf '%s\n' 'nameserver 1.1.1.1' > "$CH/etc/resolv.conf"
@@ -443,13 +477,21 @@ unset LIBGL_ALWAYS_SOFTWARE LIBGL_KOPPER_DISABLE
 unset MESA_GL_VERSION_OVERRIDE MESA_GLSL_VERSION_OVERRIDE
 export MESA_LOADER_DRIVER_OVERRIDE=zink
 export GALLIUM_DRIVER=zink
+# Avoid stale per-stage CSF descriptor tables (Minecraft/UI corruption).
+# The driver enables this optimization unless it is explicitly disabled.
+export PANVK_CSF_DESC_DIRTY=0
 export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/panfrost_icd.aarch64.json
 export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
-# Mali-G610: 400 MiB tiler-heap ceiling per Vulkan context, 32 MiB committed
-# up front; the heap grows on demand up to the same ceiling.
+# Mali-G610: cap the tiler heap at 400 MiB per Vulkan context, but commit
+# only 32 MiB up front; the heap grows on demand up to the same ceiling.
 export PANVK_KBASE_HEAP_CHUNKS=32,400
 export PANVK_KBASE_HEAP_RENEW_INTERVAL=0
 export PANVK_KBASE_HEAP_RENEW_WORK=0
+# Required on kbase: present through linux-dmabuf instead of wl_shm.
+# Without it every present is a full-frame readback (see below).
+export PANVK_KBASE_DRI3=1
+# Keep Mesa error logs after the session's terminal is gone.
+export MESA_LOG_FILE_AUTO=1
 # Run Sway nested in the Android Wayland session instead of taking DRM.
 export WLR_BACKENDS=wayland
 
@@ -462,9 +504,22 @@ EOF
 su -c 'chmod 700 /data/local/tmp/start_fedora_native_wayland.sh'
 ```
 
-The `PANVK_KBASE_HEAP_*` variables keep heap replacement disabled and cap the
-tiler heap at 400 chunks of 1 MiB per Vulkan context, committing 32 MiB up
-front. See the fixed-heap note in `debian.md` for the memory tradeoff.
+`PANVK_CSF_DESC_DIRTY=0` disables the driver's per-stage descriptor-table
+optimization, which leaves stale entries on this GPU stack and causes
+translation faults and visual corruption. The `PANVK_KBASE_HEAP_*` variables
+keep heap replacement disabled and cap the tiler heap at 400 chunks of 1 MiB
+per Vulkan context, committing 32 MiB up front. See the fixed-heap note in
+`debian.md` for the memory tradeoff.
+
+`PANVK_KBASE_DRI3=1` makes PanVK's Wayland WSI present through
+`zwp_linux_dmabuf_v1` instead of `wl_shm`. On kbase the WSI keeps the
+CPU-visible shm path unless this switch is set, so every present costs a
+full-frame readback and copy. On Mali-G610, `glmark2-wayland` at 1280x720
+measured about 370 fps with `wl_shm` and about 1430 fps with dmabuf in the
+`build` scene. The X11 guides use Termux:Compositor's raw-DRI3 transport
+instead, which is why X11 never showed this cost. `PANVK_FPS_LOG=<file>` writes
+PanVK's per-second present statistics if the frame rate needs to be checked
+again.
 
 ## 8. Create the Termux session launcher
 
@@ -511,7 +566,11 @@ fi
 pactl info
 pactl list short sinks
 su -c 'am force-stop com.termux.compositor'
-exec su -c 'sh /data/local/tmp/start_fedora_native_wayland.sh'
+case "${1:-}" in
+  "") exec su -c 'sh /data/local/tmp/start_fedora_native_wayland.sh' ;;
+  --restart) exec su -c 'sh /data/local/tmp/start_fedora_native_wayland.sh --restart' ;;
+  *) printf '%s\n' 'usage: fedora-wayland.sh [--restart]' >&2; exit 2 ;;
+esac
 EOF
 chmod 700 ~/fedora-wayland.sh
 ```
@@ -522,6 +581,14 @@ Start the complete session from Termux:
 
 ```sh
 ~/fedora-wayland.sh
+```
+
+The Android app opens the native Wayland session, and the launcher remains in
+the foreground while the compositor runs. Rerunning it reattaches the display
+to the running session; pass `--restart` to end Sway and start a fresh desktop:
+
+```sh
+~/fedora-wayland.sh --restart
 ```
 
 ## 9. Verify
@@ -538,6 +605,12 @@ pactl info | grep -E 'Server Name|Default Sink'
 pactl list short sinks
 paplay /usr/share/sounds/freedesktop/stereo/complete.oga
 glmark2-wayland
+
+# Confirm the session environment.
+env | grep -E '^(PANVK_CSF_DESC_DIRTY|PANVK_KBASE_DRI3|PANVK_KBASE_HEAP_(CHUNKS|RENEW_INTERVAL|RENEW_WORK))='
+
+# Confirm the client presents through dmabuf rather than wl_shm.
+WAYLAND_DEBUG=1 glmark2-wayland 2>&1 | grep -m5 -E 'wl_shm_pool|zwp_linux_buffer_params'
 ```
 
 Expected results:
@@ -547,7 +620,22 @@ Expected results:
 - `swaymsg` answers and `wayland-info` lists the nested compositor globals.
 - `vulkaninfo --summary` lists the Mali device, not llvmpipe.
 - PulseAudio connects to `tcp:127.0.0.1:4713` and lists `AAudio_sink`.
-- `glmark2-wayland` reports the Zink/PanVK renderer.
+- `glmark2-wayland` reports the Zink/PanVK renderer. At 1280x720 the `build`
+  scene should stay well above 1000 fps; if it sits in the low hundreds, the
+  session is missing `PANVK_KBASE_DRI3=1` and every present is being read back
+  through `wl_shm`.
+- The environment check prints `PANVK_CSF_DESC_DIRTY=0` and
+  `PANVK_KBASE_DRI3=1`; the heap settings are `32,400`, `0`, and `0`.
+- The `WAYLAND_DEBUG` check shows `zwp_linux_buffer_params_v1` lines, not
+  `wl_shm_pool`.
+
+If `glmark2-wayland` reports `Could not initialize canvas`, verify the nested
+socket first:
+
+```sh
+printf '%s\n' "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+```
 
 Clipboard: copy text in an Android app and run `wl-paste` in Sway; then copy with
 `printf test | wl-copy` in Sway and paste in Android.
@@ -588,12 +676,18 @@ log to `/data/local/tmp/wayland-host.log`.
 
 ### Sway cannot connect to the Android display
 
-Stop the app, remove stale sockets, and restart the launcher:
+Rerunning the launcher reattaches Sway when its session is still attached. To
+discard the desktop and host, then remove stale sockets, use `--restart`:
+
+```sh
+su -c 'sh /data/local/tmp/start_fedora_native_wayland.sh --restart'
+```
+
+The launcher cleans the host's old sockets automatically when it starts a fresh
+host. To stop the Android display as well:
 
 ```sh
 su -c 'am force-stop com.termux.compositor'
-su -c 'find /data/data/com.termux.compositor/cache/wayland-runtime -maxdepth 1 -name "wayland-*" -delete'
-su -c 'sh /data/local/tmp/start_fedora_native_wayland.sh'
 ```
 
 ### Sway fails with a DRM or input error
@@ -607,12 +701,47 @@ socket before starting it.
 Check the session environment:
 
 ```sh
-env | grep -E '^(WAYLAND_DISPLAY|XDG_RUNTIME_DIR|GALLIUM_DRIVER|MESA_LOADER_DRIVER_OVERRIDE|VK_DRIVER_FILES|LIBGL_ALWAYS_SOFTWARE)='
+env | grep -E '^(WAYLAND_DISPLAY|XDG_RUNTIME_DIR|GALLIUM_DRIVER|MESA_LOADER_DRIVER_OVERRIDE|VK_DRIVER_FILES|PANVK_CSF_DESC_DIRTY|PANVK_KBASE_DRI3|LIBGL_ALWAYS_SOFTWARE)='
 ```
 
-Required values include `GALLIUM_DRIVER=zink` and the PanVK ICD path.
-`LIBGL_ALWAYS_SOFTWARE` must be unset. For backend diagnostics, start Sway with
+Required values include `GALLIUM_DRIVER=zink`, the PanVK ICD path,
+`PANVK_CSF_DESC_DIRTY=0`, and `PANVK_KBASE_DRI3=1`. `LIBGL_ALWAYS_SOFTWARE`
+must be unset. For backend diagnostics, start Sway with
 `WLR_RENDERER_ALLOW_SOFTWARE=1` only temporarily to compare.
+
+### Wayland clients present through wl_shm
+
+A session installed from this guide already sets `PANVK_KBASE_DRI3=1` in
+section 7, so this should not happen on a fresh install. It applies to sessions
+created before the switch existed, or if the variable was dropped from the
+launcher.
+
+Symptom: `glmark2-wayland` at 1280x720 sits in the low hundreds of frames per
+second instead of above 1000, and the client's CPU time is high.
+
+On kbase, PanVK's Wayland WSI keeps the CPU-visible `wl_shm` path unless
+`PANVK_KBASE_DRI3=1` is set: every present then reads the rendered frame back
+and copies it into a shared-memory buffer, which costs several milliseconds per
+frame. With the switch the WSI presents `zwp_linux_dmabuf_v1` buffers instead
+and that copy disappears (measured on Mali-G610: about 370 fps on `wl_shm`
+versus about 1430 fps in the `build` scene with dmabuf).
+
+Check what a client uses:
+
+```sh
+WAYLAND_DEBUG=1 glmark2-wayland 2>&1 | grep -m5 -E 'wl_shm_pool|zwp_linux_buffer_params'
+```
+
+`wl_shm_pool` lines mean the slow path; `zwp_linux_buffer_params_v1` means
+dmabuf. PanVK can also report its own present rate:
+
+```sh
+PANVK_FPS_LOG=/tmp/panvk-fps.log glmark2-wayland
+cat /tmp/panvk-fps.log
+```
+
+The fix is the session environment: keep `PANVK_KBASE_DRI3=1` in
+`~/.start_sway.sh` (section 7) and start a new session with `--restart`.
 
 ### Clipboard does not sync
 
@@ -638,7 +767,10 @@ su -c 'cat /sys/kernel/debug/mali0/gpu_memory'
 
 `mali0` is the total 4 KiB page count; each `kctx-*` line is one process. A
 healthy desktop stays in the low hundreds of thousands. The watchdog script in
-`wayland/arch.md` can stop a runaway session before it panics the kernel.
+`wayland/arch.md` handles both Hyprland and Sway and can stop a runaway session
+before it panics the kernel. For post-mortem logs, `MESA_LOG_FILE_AUTO=1` (set
+by the launcher) keeps one Mesa log per process in `/tmp` after the terminal is
+gone; inspect the newest `mesa_*.log` files there.
 
 ### DNS or D-Bus fails
 

@@ -19,7 +19,7 @@ Android kernels are not covered.
 
 - Debian 13 (Trixie) ARM64, on hardware or inside the chroot described in `debian.md`.
 - A working Vulkan device: `vulkaninfo --summary` must list `Mali-G610`, not llvmpipe.
-- An X11 display: the local desktop, or Termux:X11 with `DISPLAY=:0`.
+- An X11 display: the local desktop, or Termux:Compositor with `DISPLAY=:0`.
 - At least 6 GB free under `/home` for Wine, the prefix, and shader caches.
 
 ## 1. Install prerequisites

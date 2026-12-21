@@ -1,7 +1,7 @@
 # Fedora 45 + KDE Plasma X11 + PanVK on Android
 
 A clean, reproducible chroot installation for a rooted ARM64 Android device.
-It uses a Fedora 45 root filesystem, Termux:X11, KDE Plasma's X11 session, and
+It uses a Fedora 45 root filesystem, Termux:Compositor, KDE Plasma's X11 session, and
 Zink on the custom PanVK driver.
 
 The graphics path is the same PanVK driver family verified in the main
@@ -16,7 +16,8 @@ not virgl or software-only Mesa.
 - At least 8 GB free in `/data`; more is recommended for applications.
 - BusyBox at `/system/xbin/bb`, with `mount` and `tar` support.
 - Termux from F-Droid or its GitHub releases, not the obsolete Play Store build.
-- The Termux:Compositor Android app and its companion package, from the
+- The Termux:Compositor Android app (`com.termux.compositor`) and its companion
+  package, from the
   [debug build workflow](https://github.com/Shiraishi-Arata/termux-x11/actions/workflows/debug_build.yml).
 - Network access to download the release archives.
 - Root access granted to Termux.
@@ -31,8 +32,9 @@ Run as the normal Termux user:
 
 ```sh
 pkg update
+pkg install x11-repo
 pkg install root-repo
-pkg install pulseaudio wget tar tsu
+pkg install xkeyboard-config pulseaudio wget tar tsu
 ```
 
 Download `termux-compositor-universal-debug.apk` and the `termux-companion
@@ -223,7 +225,7 @@ command -v startplasma-x11
 ```
 
 The last command must print a path; `startplasma-x11` is provided by
-`plasma-workspace-x11`. This guide uses Plasma X11 deliberately; Termux:X11 is
+`plasma-workspace-x11`. This guide uses Plasma X11 deliberately; Termux:Compositor is
 an X server, not a Wayland compositor.
 
 ### SELinux
@@ -320,6 +322,9 @@ unset LIBGL_ALWAYS_SOFTWARE LIBGL_KOPPER_DISABLE
 unset MESA_GL_VERSION_OVERRIDE MESA_GLSL_VERSION_OVERRIDE
 export MESA_LOADER_DRIVER_OVERRIDE=zink
 export GALLIUM_DRIVER=zink
+# Avoid stale per-stage CSF descriptor tables (Minecraft/UI corruption).
+# The driver enables this optimization unless it is explicitly disabled.
+export PANVK_CSF_DESC_DIRTY=0
 export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/panfrost_icd.aarch64.json
 export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
 
@@ -345,10 +350,13 @@ EOF
 su -c 'chmod 700 /data/local/tmp/start_fedora_plasma.sh'
 ```
 
-The `PANVK_KBASE_HEAP_*` variables disable heap renewal and cap the tiler heap
-at 400 chunks of 1 MiB per Vulkan context, with only 32 MiB committed up front.
-See the fixed-heap note in `debian.md` for the memory tradeoff. If CSG
-translation faults appear under heavy tiling, raise the initial value.
+`PANVK_CSF_DESC_DIRTY=0` disables the driver's per-stage descriptor-table
+optimization, which leaves stale entries on this GPU stack and causes
+translation faults and visual corruption. The `PANVK_KBASE_HEAP_*` variables
+disable heap renewal and cap the tiler heap at 400 chunks of 1 MiB per Vulkan
+context, with only 32 MiB committed up front. See the fixed-heap note in
+`debian.md` for the memory tradeoff. If CSG translation faults appear under
+heavy tiling, raise the initial value.
 
 ### Termux-side launcher
 
@@ -362,9 +370,11 @@ mkdir -p "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 su -c "chown $(id -u):$(id -g) $PREFIX/tmp; chmod 1777 $PREFIX/tmp"
 
-pkill -f com.termux.compositor 2>/dev/null
-pkill pulseaudio 2>/dev/null
-rm -f "$PREFIX/tmp/.X0-lock" "$PREFIX/tmp/.X11-unix/X0"
+pkill -f com.termux.compositor 2>/dev/null || true
+pkill pulseaudio 2>/dev/null || true
+# The X socket directory is sticky and the socket may belong to another uid
+# (e.g. a stale Xwayland from the chroot), so remove it as root.
+su -c "rm -f $PREFIX/tmp/.X0-lock $PREFIX/tmp/.X11-unix/X0"
 sleep 1
 
 termux-compositor :0 -ac > "$HOME/x11.log" 2>&1 &
@@ -377,6 +387,10 @@ if ! kill -0 "$X11PID" 2>/dev/null || [ ! -S "$PREFIX/tmp/.X11-unix/X0" ]; then
   printf '%s\n' 'termux-compositor failed; inspect ~/x11.log' >&2
   exit 1
 fi
+# Android may block the background activity launch from the server broadcast,
+# so bring the display to the foreground explicitly.
+am start --user 0 -f 0x10000000 \
+  -n com.termux.compositor/com.termux.compositor.MainActivity >/dev/null 2>&1
 
 # PulseAudio runs in Termux and uses Android's AAudio output. The chroot
 # connects to it over TCP; a Unix socket would not be visible in the chroot.
@@ -422,14 +436,14 @@ chmod 700 ~/fedora-plasma.sh
 
 ## 8. Start and verify
 
-Starting the launcher stops the existing Termux:X11 and PulseAudio processes,
+Starting the launcher stops the existing Termux:Compositor and PulseAudio processes,
 so save work in graphical applications first.
 
 ```sh
 ~/fedora-plasma.sh
 ```
 
-The Termux:X11 app should open into Plasma. Inside a Konsole terminal, logged
+The Termux:Compositor app should open into Plasma. Inside a Konsole terminal, logged
 in as `arata`, run:
 
 ```sh
@@ -442,6 +456,9 @@ vulkaninfo --summary
 eglinfo -B
 glxinfo -B
 glmark2 --size 1280x720 -b terrain:duration=5
+
+# Confirm the PanVK settings in the session.
+env | grep -E '^PANVK_(CSF_DESC_DIRTY|KBASE_HEAP_(CHUNKS|RENEW_INTERVAL|RENEW_WORK))='
 ```
 
 Expected results:
@@ -449,6 +466,8 @@ Expected results:
 - `pactl info` connects to `tcp:127.0.0.1:4713` and reports
   `Default Sink: AAudio_sink`; `paplay` must play through Android audio.
 - `xclip` prints the Android clipboard text.
+- The environment check prints `PANVK_CSF_DESC_DIRTY=0`,
+  `PANVK_KBASE_HEAP_CHUNKS=32,400` and both renewal values as `0`.
 - Vulkan selects the Mali device, not llvmpipe.
 - GLX reports `direct rendering: Yes` and Zink as the renderer.
 - No `failed to create dri2 screen`, `drisw`, or QtQuick software fallback
@@ -546,8 +565,9 @@ env | grep -E 'LIBGL|GALLIUM_DRIVER|MESA_LOADER_DRIVER_OVERRIDE|VK_DRIVER_FILES|
 ```
 
 Expected values include `GALLIUM_DRIVER=zink`,
-`MESA_LOADER_DRIVER_OVERRIDE=zink`, the PanVK ICD path, and
-`QT_QUICK_BACKEND=opengl`. No `LIBGL_ALWAYS_SOFTWARE` value should be present.
+`MESA_LOADER_DRIVER_OVERRIDE=zink`, the PanVK ICD path,
+`PANVK_CSF_DESC_DIRTY=0`, and `QT_QUICK_BACKEND=opengl`. No
+`LIBGL_ALWAYS_SOFTWARE` value should be present.
 
 ### Vulkan lists both Mali and llvmpipe
 

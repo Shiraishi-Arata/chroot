@@ -1,7 +1,7 @@
 # Debian 13 + KDE Plasma X11 + PanVK on Android
 
 A clean, reproducible chroot installation for a rooted ARM64 Android device.
-It uses a Debian 13 root filesystem, Termux:X11, KDE Plasma's X11 session, and
+It uses a Debian 13 root filesystem, Termux:Compositor, KDE Plasma's X11 session, and
 Zink on the custom PanVK driver.
 
 The graphics path was verified on Mali-G610 MC4 devices. Other Mali models and
@@ -14,7 +14,9 @@ only the tested PanVK/Zink path, not virgl or software-only Mesa.
 - At least 8 GB free in `/data`; more is recommended for applications.
 - BusyBox at `/system/xbin/bb`, with `mount` and `tar` support.
 - Termux from F-Droid or its GitHub releases, not the obsolete Play Store build.
-- The Termux:X11 Android app, matching the `termux-x11-nightly` package.
+- The Termux:Compositor Android app (`com.termux.compositor`) and its companion
+  package, from the
+  [debug build workflow](https://github.com/Shiraishi-Arata/termux-x11/actions/workflows/debug_build.yml).
 - Network access to download the release archives.
 - Root access granted to Termux.
 
@@ -30,8 +32,18 @@ Run as the normal Termux user:
 pkg update
 pkg install x11-repo
 pkg install root-repo
-pkg install tur-repo
-pkg install termux-x11-nightly pulseaudio wget tar tsu virglrenderer virglrenderer-android
+pkg install xkeyboard-config pulseaudio wget tar tsu
+```
+
+Download `termux-compositor-universal-debug.apk` and the `termux-companion
+packages` archive from a successful run of the
+[debug build workflow](https://github.com/Shiraishi-Arata/termux-x11/actions/workflows/debug_build.yml),
+install the APK, then install the companion package (the `termux-compositor`
+command comes from it):
+
+```sh
+dpkg -i termux-compositor-*-all.deb
+command -v termux-compositor
 ```
 
 ## 2. Download the archives
@@ -89,7 +101,10 @@ mkdir -p "$CH/dev/shm"
 ism "$CH/dev/shm" || "$BB" mount -t tmpfs -o size=2G tmpfs "$CH/dev/shm"
 mkdir -p "$CH/sdcard"
 ism "$CH/sdcard"  || "$BB" mount --bind /sdcard "$CH/sdcard"
-ism "$CH/tmp"     || "$BB" mount --bind "$TTMP" "$CH/tmp"
+mkdir -p "$CH/tmp"
+# $CH/tmp can itself be a mount point, so check for the Termux tmp bind
+# specifically instead of "is anything mounted here".
+grep -qF "$TTMP $CH/tmp" /proc/mounts || "$BB" mount --bind "$TTMP" "$CH/tmp"
 
 chmod 1777 $CH/tmp
 
@@ -175,7 +190,7 @@ command -v startplasma-x11
 ```
 
 The last command must print a path. This guide uses Plasma X11 deliberately;
-Termux:X11 is an X server, not a Wayland compositor.
+Termux:Compositor is an X server, not a Wayland compositor.
 
 ## 6. Install the custom PanVK/Zink stack
 
@@ -222,7 +237,10 @@ mkdir -p "$CH/dev/shm"
 ism "$CH/dev/shm" || "$BB" mount -t tmpfs -o size=2G tmpfs "$CH/dev/shm"
 mkdir -p "$CH/sdcard"
 ism "$CH/sdcard"  || "$BB" mount --bind /sdcard "$CH/sdcard"
-ism "$CH/tmp"     || "$BB" mount --bind "$TTMP" "$CH/tmp"
+mkdir -p "$CH/tmp"
+# $CH/tmp can itself be a mount point, so check for the Termux tmp bind
+# specifically instead of "is anything mounted here".
+grep -qF "$TTMP $CH/tmp" /proc/mounts || "$BB" mount --bind "$TTMP" "$CH/tmp"
 
 chmod 1777 $CH/tmp
 chmod 666 $CH/dev/fuse
@@ -259,6 +277,9 @@ unset LIBGL_ALWAYS_SOFTWARE LIBGL_KOPPER_DISABLE
 unset MESA_GL_VERSION_OVERRIDE MESA_GLSL_VERSION_OVERRIDE
 export MESA_LOADER_DRIVER_OVERRIDE=zink
 export GALLIUM_DRIVER=zink
+# Avoid stale per-stage CSF descriptor tables (Minecraft/UI corruption).
+# The driver enables this optimization unless it is explicitly disabled.
+export PANVK_CSF_DESC_DIRTY=0
 export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/panfrost_icd.aarch64.json
 export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
 
@@ -284,8 +305,11 @@ EOF
 su -c 'chmod 700 /data/local/tmp/start_debian_plasma.sh'
 ```
 
-The three `PANVK_KBASE_HEAP_*` variables disable heap renewal and cap the
-tiler heap at 400 chunks of 1 MiB per Vulkan context. The first number is what
+`PANVK_CSF_DESC_DIRTY=0` disables the driver's per-stage descriptor-table
+optimization, which leaves stale entries on this GPU stack and causes
+translation faults and visual corruption. The three `PANVK_KBASE_HEAP_*`
+variables disable heap renewal and cap the tiler heap at 400 chunks of 1 MiB
+per Vulkan context. The first number is what
 is committed when the context is created: `32,400` reserves 32 MiB and grows
 on demand to the same 400 MiB ceiling. `400,400` would commit the full heap in
 every Vulkan process; a Plasma session with KWin, apps, and helpers can run
@@ -304,22 +328,27 @@ mkdir -p "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 su -c "chown $(id -u):$(id -g) $PREFIX/tmp; chmod 1777 $PREFIX/tmp"
 
-pkill -f com.termux.x11 2>/dev/null
-pkill pulseaudio 2>/dev/null
-rm -f "$PREFIX/tmp/.X0-lock" "$PREFIX/tmp/.X11-unix/X0"
+pkill -f com.termux.compositor 2>/dev/null || true
+pkill pulseaudio 2>/dev/null || true
+# The X socket directory is sticky and the socket may belong to another uid
+# (e.g. a stale Xwayland from the chroot), so remove it as root.
+su -c "rm -f $PREFIX/tmp/.X0-lock $PREFIX/tmp/.X11-unix/X0"
 sleep 1
 
-termux-x11 :0 -ac > "$HOME/x11.log" 2>&1 &
+termux-compositor :0 -ac > "$HOME/x11.log" 2>&1 &
 X11PID=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   [ -S "$PREFIX/tmp/.X11-unix/X0" ] && break
   sleep 0.5
 done
 if ! kill -0 "$X11PID" 2>/dev/null || [ ! -S "$PREFIX/tmp/.X11-unix/X0" ]; then
-  printf '%s\n' 'termux-x11 failed; inspect ~/x11.log' >&2
+  printf '%s\n' 'termux-compositor failed; inspect ~/x11.log' >&2
   exit 1
 fi
-am start --user 0 -n com.termux.x11/com.termux.x11.MainActivity >/dev/null 2>&1
+# Android may block the background activity launch from the server broadcast,
+# so bring the display to the foreground explicitly.
+am start --user 0 -f 0x10000000 \
+  -n com.termux.compositor/com.termux.compositor.MainActivity >/dev/null 2>&1
 
 # PulseAudio runs in Termux and uses Android's AAudio output. The chroot
 # connects to it over TCP; a Unix socket would not be visible in the chroot.
@@ -365,14 +394,14 @@ chmod 700 ~/debian-plasma.sh
 
 ## 8. Start and verify
 
-Starting the launcher stops the existing Termux:X11 and PulseAudio processes,
+Starting the launcher stops the existing Termux:Compositor and PulseAudio processes,
 so save work in graphical applications first.
 
 ```sh
 ~/debian-plasma.sh
 ```
 
-The Termux:X11 app should open into Plasma. Inside a KDE terminal, logged in as
+The Termux:Compositor app should open into Plasma. Inside a KDE terminal, logged in as
 `arata`, run:
 
 ```sh
@@ -386,13 +415,15 @@ eglinfo -B
 glxinfo -B
 glmark2 --size 1280x720 -b terrain:duration=5
 
-# Confirm the fixed-heap settings on older driver builds.
-env | grep -E '^PANVK_KBASE_HEAP_(CHUNKS|RENEW_INTERVAL|RENEW_WORK)='
+# Confirm the PanVK settings in the session.
+env | grep -E '^PANVK_(CSF_DESC_DIRTY|KBASE_HEAP_(CHUNKS|RENEW_INTERVAL|RENEW_WORK))='
 ```
 
-The environment check must print `PANVK_KBASE_HEAP_CHUNKS=32,400` and both
-renewal values as `0`. Newer driver builds have these behaviors by default, so
-the variables are optional there.
+The environment check must print `PANVK_CSF_DESC_DIRTY=0`,
+`PANVK_KBASE_HEAP_CHUNKS=32,400` and both renewal values as `0`. Newer driver
+builds have these heap behaviors by default, so the heap variables are
+optional there; keep `PANVK_CSF_DESC_DIRTY=0` to avoid descriptor-table
+corruption.
 
 Expected results on the tested Mali-G610 setup:
 

@@ -1,7 +1,7 @@
 # Arch Linux ARM + sway (Wayland/XWayland) + PanVK on Android
 
 A clean, reproducible chroot installation for a rooted ARM64 Android device.
-It uses an Arch Linux ARM root filesystem, Termux:X11, the sway window manager,
+It uses an Arch Linux ARM root filesystem, Termux:Compositor, the sway window manager,
 XWayland for X11 applications, and Zink on the custom PanVK driver.
 
 The PanVK package in this guide was built for Arch Linux ARM and passed the
@@ -11,7 +11,7 @@ are not guaranteed to work.
 
 **Known limitations:**
 
-- **Termux:X11 is an X server, not a Wayland compositor.** sway runs nested
+- **Termux:Compositor is an X server, not a Wayland compositor.** sway runs nested
   inside it using wlroots' X11 backend. Stock wlroots 0.20 refuses to create
   a GPU renderer without a DRM render node that matches the Vulkan device,
   and Mali through `mali_kbase` exposes none - so this guide builds a patched
@@ -19,7 +19,7 @@ are not guaranteed to work.
   and Wayland clients are then GPU accelerated. XWayland clients inside sway
   still use llvmpipe because wlroots exposes no DRM fd to Xwayland; an X11
   client can also fail with `glXChooseFBConfig() failed`. The reliable
-  accelerated X11 target is the outer Termux:X11 display (`:0`), not sway's
+  accelerated X11 target is the outer Termux:Compositor display (`:0`), not sway's
   nested XWayland display (`:1`). If you need accelerated X11 applications
   inside the desktop, use the X11 window manager fallback at the end of
   section 8.
@@ -31,7 +31,9 @@ are not guaranteed to work.
 - At least 8 GB free in `/data`; more is recommended for applications.
 - BusyBox at `/system/xbin/bb`, with `mount` and `tar` support.
 - Termux from F-Droid or its GitHub releases, not the obsolete Play Store build.
-- The Termux:Compositor Android app (`com.termux.compositor`).
+- The Termux:Compositor Android app (`com.termux.compositor`) and its companion
+  package, from the
+  [debug build workflow](https://github.com/Shiraishi-Arata/termux-x11/actions/workflows/debug_build.yml).
 - Network access to download the release archives.
 - Root access granted to Termux.
 
@@ -47,8 +49,18 @@ Run as the normal Termux user:
 pkg update
 pkg install x11-repo
 pkg install root-repo
-pkg install tur-repo
-pkg install termux-x11-nightly pulseaudio wget tar tsu virglrenderer virglrenderer-android
+pkg install xkeyboard-config pulseaudio wget tar tsu
+```
+
+Download `termux-compositor-universal-debug.apk` and the `termux-companion
+packages` archive from a successful run of the
+[debug build workflow](https://github.com/Shiraishi-Arata/termux-x11/actions/workflows/debug_build.yml),
+install the APK, then install the companion package (the `termux-compositor`
+command comes from it):
+
+```sh
+dpkg -i termux-compositor-*-all.deb
+command -v termux-compositor
 ```
 
 ## 2. Download the archives
@@ -237,7 +249,7 @@ command -v sway Xwayland foot
 ```
 
 The last command must print three paths. This guide runs sway nested inside
-Termux:X11 deliberately; Termux:X11 is an X server, not a Wayland compositor.
+Termux:Compositor deliberately; Termux:Compositor is an X server, not a Wayland compositor.
 `xterm` is only there to test XWayland. Swap `sway` for `labwc`, `river` or
 `wayfire` if you prefer, as long as the compositor has an X11 backend.
 
@@ -293,7 +305,7 @@ su - arata
 mkdir -p ~/.local/bin
 cat > ~/.local/bin/clipbridge <<'EOF'
 #!/bin/sh
-# Two-way bridge between Android (via Termux:X11's outer X11 server) and sway.
+# Two-way bridge between Android (via Termux:Compositor's outer X11 server) and sway.
 tmp=$(mktemp -d)
 last_x="$tmp/last-x"; last_w="$tmp/last-w"
 : > "$last_x"; : > "$last_w"
@@ -320,7 +332,7 @@ chmod +x ~/.local/bin/clipbridge
 exit
 ```
 
-Termux:X11 already syncs the Android clipboard with the outer X11 server on
+Termux:Compositor already syncs the Android clipboard with the outer X11 server on
 `DISPLAY=:0`; this script only bridges that X11 selection to the Wayland
 clipboard inside sway. The launcher in section 7 starts the bridge from sway's
 config, so it runs inside the session with both `DISPLAY` and
@@ -401,7 +413,7 @@ rm -rf "$XDG_RUNTIME_DIR/dbus-1"
 mkdir -p "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 
-# DISPLAY=:0 is the Termux:X11 server that sway's X11 backend draws into.
+# DISPLAY=:0 is the Termux:Compositor server that sway's X11 backend draws into.
 # Once sway starts, it exports its own XWayland display to its children.
 export DISPLAY=:0
 export PULSE_SERVER=tcp:127.0.0.1:4713
@@ -414,7 +426,7 @@ export QT_IM_MODULE=fcitx
 export XMODIFIERS=@im=fcitx
 export SDL_IM_MODULE=fcitx
 
-# sway runs nested in Termux:X11 with the Vulkan renderer on PanVK.
+# sway runs nested in Termux:Compositor with the Vulkan renderer on PanVK.
 export WLR_BACKENDS=x11
 export WLR_RENDERER=vulkan
 export WLR_NO_HARDWARE_CURSORS=1
@@ -428,6 +440,9 @@ unset LIBGL_ALWAYS_SOFTWARE LIBGL_KOPPER_DISABLE
 unset MESA_GL_VERSION_OVERRIDE MESA_GLSL_VERSION_OVERRIDE
 export MESA_LOADER_DRIVER_OVERRIDE=zink
 export GALLIUM_DRIVER=zink
+# Avoid stale per-stage CSF descriptor tables (Minecraft/UI corruption).
+# The driver enables this optimization unless it is explicitly disabled.
+export PANVK_CSF_DESC_DIRTY=0
 export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/panfrost_icd.aarch64.json
 export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
 
@@ -446,7 +461,7 @@ if [ ! -f "$CFG" ] || ! grep -q '^bindsym' "$CFG"; then
   cp /etc/sway/config "$CFG"
   sed -i 's/^set \$mod Mod4/set $mod Mod1/' "$CFG"
 fi
-# Size the output to the Termux:X11 screen (check its real size first, e.g.
+# Size the output to the Termux:Compositor screen (check its real size first, e.g.
 # with a tiny Xlib client: the app preferences are not always honoured).
 grep -q '^output X11-1 mode' "$CFG" || \
   printf '%s\n' 'output X11-1 mode 1280x720' >> "$CFG"
@@ -473,8 +488,11 @@ EOF
 su -c 'chmod 700 /data/local/tmp/start_arch_sway.sh'
 ```
 
-The three `PANVK_KBASE_HEAP_*` variables disable heap renewal and cap the
-tiler heap at 400 chunks of 1 MiB per Vulkan context. The first number is what
+`PANVK_CSF_DESC_DIRTY=0` disables the driver's per-stage descriptor-table
+optimization, which leaves stale entries on this GPU stack and causes
+translation faults and visual corruption. The three `PANVK_KBASE_HEAP_*`
+variables disable heap renewal and cap the tiler heap at 400 chunks of 1 MiB
+per Vulkan context. The first number is what
 is committed when the context is created: `32,400` reserves 32 MiB and grows
 on demand to the same 400 MiB ceiling. `400,400` would commit the full heap in
 every Vulkan process; a desktop with its compositor, terminals, and helpers
@@ -498,30 +516,25 @@ mkdir -p "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 su -c "chown $(id -u):$(id -g) $PREFIX/tmp; chmod 1777 $PREFIX/tmp"
 
-pkill -f com.termux.compositor.CmdEntryPoint 2>/dev/null
-pkill pulseaudio 2>/dev/null
+pkill -f com.termux.compositor 2>/dev/null || true
+pkill pulseaudio 2>/dev/null || true
 # The X socket directory is sticky and the socket may belong to another uid
 # (e.g. a stale Xwayland from the chroot), so remove it as root.
 su -c "rm -f $PREFIX/tmp/.X0-lock $PREFIX/tmp/.X11-unix/X0"
 sleep 1
 
-# The termux-x11 CLI still looks for com.termux.x11; the installed display app
-# is com.termux.compositor, so start its X server entry point directly.
-APK=$(pm path com.termux.compositor | head -1 | sed 's/package://')
-CLASSPATH="$APK" /system/bin/app_process -Xnoimage-dex2oat / \
-  --nice-name=termux-x11 com.termux.compositor.CmdEntryPoint :0 -ac \
-  > "$HOME/x11.log" 2>&1 &
+termux-compositor :0 -ac > "$HOME/x11.log" 2>&1 &
 X11PID=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   [ -S "$PREFIX/tmp/.X11-unix/X0" ] && break
   sleep 0.5
 done
 if ! kill -0 "$X11PID" 2>/dev/null || [ ! -S "$PREFIX/tmp/.X11-unix/X0" ]; then
-  printf '%s\n' 'termux-x11 failed; inspect ~/x11.log' >&2
+  printf '%s\n' 'termux-compositor failed; inspect ~/x11.log' >&2
   exit 1
 fi
-# Android may block the background activity launch from that broadcast, so
-# bring the display to the foreground explicitly.
+# Android may block the background activity launch from the server broadcast,
+# so bring the display to the foreground explicitly.
 am start --user 0 -f 0x10000000 \
   -n com.termux.compositor/com.termux.compositor.MainActivity >/dev/null 2>&1
 
@@ -574,14 +587,14 @@ contains the complete launcher inline; no repository shell script is needed.
 
 ## 8. Start and verify
 
-Starting the launcher stops the existing Termux:X11 and PulseAudio processes,
+Starting the launcher stops the existing Termux:Compositor and PulseAudio processes,
 so save work in graphical applications first.
 
 ```sh
 ~/arch-sway.sh
 ```
 
-The Termux:X11 app should open into an empty sway session. With the default
+The Termux:Compositor app should open into an empty sway session. With the default
 bindings and the Alt modifier set above:
 
 - <kbd>Alt</kbd>+<kbd>Enter</kbd> opens a `foot` terminal.
@@ -589,7 +602,7 @@ bindings and the Alt modifier set above:
 - <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> exits sway.
 
 If the sway window does not fill the screen, edit `~/.config/sway/config` and
-set `output X11-1 mode WIDTHxHEIGHT` to your Termux:X11 display resolution,
+set `output X11-1 mode WIDTHxHEIGHT` to your Termux:Compositor display resolution,
 then reload with <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd>.
 
 ### Japanese input
@@ -608,7 +621,7 @@ pgrep -a fcitx5
 echo "$GTK_IM_MODULE $QT_IM_MODULE $XMODIFIERS"
 ```
 
-Termux:X11's on-screen keyboard does not feed Android's IME into Wayland, so
+Termux:Compositor's on-screen keyboard does not feed Android's IME into Wayland, so
 Mozc conversion happens inside the container regardless of the Android
 keyboard layout.
 
@@ -626,12 +639,12 @@ pactl get-sink-mute AAudio_sink
 paplay /usr/share/sounds/freedesktop/stereo/complete.oga
 DISPLAY=:0 xclip -selection clipboard -target UTF8_STRING -out  # Android clipboard
 
-# Confirm the fixed-heap settings on older driver builds.
-env | grep -E '^PANVK_KBASE_HEAP_(CHUNKS|RENEW_INTERVAL|RENEW_WORK)='
+# Confirm the PanVK settings in the session.
+env | grep -E '^PANVK_(CSF_DESC_DIRTY|KBASE_HEAP_(CHUNKS|RENEW_INTERVAL|RENEW_WORK))='
 ```
 
 To test the accelerated GLX path, override sway's nested XWayland display and
-run the GL tools directly on the outer Termux:X11 server:
+run the GL tools directly on the outer Termux:Compositor server:
 
 ```sh
 DISPLAY=:0 glxinfo -B
@@ -641,15 +654,17 @@ DISPLAY=:0 glmark2 --validate
 `glxinfo` must report `direct rendering: Yes`, `Accelerated: yes`, and the
 `zink Vulkan ... (MESA_PANVK)` renderer. `glmark2 --validate` must report
 `GL_RENDERER: zink ...` and successful validation. The `DRI3 not available`
-notice is expected from Termux:X11; GLX still works through Zink's X11 WSI.
+notice is expected from Termux:Compositor; GLX still works through Zink's X11 WSI.
 
 What to expect:
 
 - The `vulkaninfo` summary should list `Mali-G610 MC4` (on the tested device),
   not llvmpipe. This is the primary success check.
-- The environment check must print `PANVK_KBASE_HEAP_CHUNKS=32,400` and both
-  renewal values as `0`. Newer driver builds have these behaviors by default,
-  so the variables are optional there.
+- The environment check must print `PANVK_CSF_DESC_DIRTY=0`,
+  `PANVK_KBASE_HEAP_CHUNKS=32,400` and both renewal values as `0`. Newer driver
+  builds have these heap behaviors by default, so the heap variables are
+  optional there; keep `PANVK_CSF_DESC_DIRTY=0` to avoid descriptor-table
+  corruption.
 - `xterm` opening confirms XWayland works.
 - `xset q` reports `acceleration: 0/1` and `threshold: 0`, so X11 does not
   amplify captured mouse movement.
@@ -674,7 +689,7 @@ An optional benchmark, if packaged for your mirror (`pacman -Ss glmark2`):
 ### Fallback: X11 window manager with verified graphics
 
 If GL under nested sway does not work, run a plain X11 window manager directly
-on Termux:X11. This removes the Wayland layer and runs clients directly on the
+on Termux:Compositor. This removes the Wayland layer and runs clients directly on the
 X server.
 
 ```sh
@@ -766,7 +781,7 @@ Then restart the session.
 
 ### sway exits with "cannot open display" or an X11 backend error
 
-Make sure `~/arch-sway.sh` started Termux:X11 first, then check from Termux:
+Make sure `~/arch-sway.sh` started Termux:Compositor first, then check from Termux:
 
 ```sh
 cat ~/x11.log
@@ -795,13 +810,13 @@ compositor then renders in software instead of failing to start.
 ### The sway window is small or off-screen
 
 Set `output X11-1 mode WIDTHxHEIGHT` in `~/.config/sway/config` to match the
-Termux:X11 display resolution, then reload.
+Termux:Compositor display resolution, then reload.
 
 ### GL falls back to software or applications fail to start
 
 First check which X display is active. Inside sway, `DISPLAY` normally points
 to its nested XWayland server (`:1`), which uses llvmpipe and can fail with
-`glXChooseFBConfig() failed`. The outer Termux:X11 server is `:0` and provides
+`glXChooseFBConfig() failed`. The outer Termux:Compositor server is `:0` and provides
 the accelerated Zink/PanVK GLX path:
 
 ```sh

@@ -16,10 +16,11 @@ Mali-G610 MC4. Other Mali models and Android kernels are not guaranteed.
 - BusyBox at `/system/xbin/bb` with `mount` and `tar` support.
 - Termux from F-Droid or its GitHub releases.
 - Root access granted to Termux.
-- The custom Termux:X11 APK with `MainActivity$NativeWayland`. Open the
+- The Termux:Compositor Android app with the native Wayland display
+  (`MainActivity$NativeWayland`). Open the
   [build workflow](https://github.com/Shiraishi-Arata/termux-x11/actions/workflows/debug_build.yml),
-  select the latest successful run, download `termux-x11-universal-debug`,
-  unzip it, and install `termux-x11-universal-debug.apk`. If Android reports a
+  select the latest successful run, download `termux-compositor-universal-debug`,
+  unzip it, and install `termux-compositor-universal-debug.apk`. If Android reports a
   signature conflict with the stock app, uninstall the stock app first; that
   removes its settings.
 
@@ -37,7 +38,7 @@ wget https://mirrors.dotsrc.org/archlinuxarm/os/ArchLinuxARM-aarch64-latest.tar.
 wget https://github.com/Shiraishi-Arata/chroot/releases/download/panvk/panvk-chromium_arch_aarch64.tar.gz
 ```
 
-The `termux-x11-nightly` package and an outer X server are not required.
+The companion package and an outer X server are not required.
 
 ## 2. Extract Arch Linux ARM
 
@@ -299,6 +300,7 @@ case "${1:-}" in
 esac
 EOF
 chmod 755 ~/.local/bin/wayland-clipboard-sync
+```
 
 Current Hyprland reads `~/.config/hypr/hyprland.lua` (it generates a full
 default on first launch). Append the two clipboard watchers to it:
@@ -580,7 +582,7 @@ full-frame readback and copy. `glmark2-wayland` at 1280x720 measured about
 370 fps with `wl_shm` and 1434 fps with dmabuf in the `build` scene
 (0.70 ms per frame; PanVK's own present counter read 1400-1740 fps), and
 the full glmark2 suite ran clean with most light scenes between 1400 and
-1780 fps. The X11 guides use Termux:X11's raw-DRI3 transport instead, which
+1780 fps. The X11 guides use Termux:Compositor's raw-DRI3 transport instead, which
 is why X11 never showed this cost. `PANVK_FPS_LOG=<file>` writes PanVK's
 per-second present statistics if the frame rate needs to be checked again.
 
@@ -629,7 +631,11 @@ fi
 pactl info
 pactl list short sinks
 su -c 'am force-stop com.termux.compositor'
-exec su -c 'sh /data/local/tmp/start_arch_native_wayland.sh'
+case "${1:-}" in
+  "") exec su -c 'sh /data/local/tmp/start_arch_native_wayland.sh' ;;
+  --restart) exec su -c 'sh /data/local/tmp/start_arch_native_wayland.sh --restart' ;;
+  *) printf '%s\n' 'usage: arch-wayland.sh [--restart]' >&2; exit 2 ;;
+esac
 EOF
 chmod 700 ~/arch-wayland.sh
 ```
@@ -644,7 +650,12 @@ Start the complete session from Termux:
 ```
 
 The Android app opens the native Wayland session. The launcher remains in the
-foreground while the compositor runs.
+foreground while the compositor runs. Rerunning it reattaches the display to
+the running session; pass `--restart` to end Hyprland and start a fresh desktop:
+
+```sh
+~/arch-wayland.sh --restart
+```
 
 ## 8. Verify
 
@@ -823,15 +834,17 @@ SOFT=1000000     # 4 GiB held by the outer compositor
 HARD=1800000     # 7 GiB: stop the compositor too
 while :; do
   d=$(cat /sys/kernel/debug/mali0/gpu_memory)
-  outer=$(printf '%s\n' "$d" | grep -F compositor | awk '{print $NF}' | sort -n | tail -1)
+  outer=$(printf '%s\n' "$d" | grep -E 'wayland-host|compositor' | awk '{print $NF}' | sort -n | tail -1)
   total=$(printf '%s\n' "$d" | awk '/^mali0/{print $2}')
   [ -z "$outer" ] && outer=0
   if [ "$outer" -ge "$HARD" ] || [ "$total" -ge 2600000 ]; then
+    pkill -9 -x wayland-host
     am force-stop com.termux.compositor
     break
   fi
   if [ "$outer" -ge "$SOFT" ]; then
-    pkill -9 Hyprland
+    pkill -9 -x Hyprland
+    pkill -9 -x sway
     break
   fi
   sleep 2
