@@ -751,6 +751,25 @@ host. To stop the Android display as well:
 su -c 'am force-stop com.termux.compositor'
 ```
 
+### Clients repeat "Failed to connect to a Wayland server: Connection refused"
+
+The Android-side Wayland host is not running (it crashed or was killed), so
+`/tmp/wayland-android/wayland-0` is a stale socket and the clipboard watchers
+retry once per second. Stop them and restart the session from Termux:
+
+```sh
+pkill -f wayland-clipboard-sync
+~/fedora-wayland.sh
+```
+
+The launcher starts a fresh host when none is running, and starts Sway again
+when it lost its display. If the host keeps dying, inspect
+`/data/local/tmp/wayland-host.log` and `logcat`.
+
+Reloading the Sway config (`Alt+Shift+C` or `swaymsg reload`) re-reads the
+config file: `exec` lines run only once at startup, `exec_always` lines run
+again on every reload.
+
 ### Sway fails with a DRM or input error
 
 Sway must run nested, not on a DRM device. Check that the session script sets
