@@ -72,6 +72,7 @@ ism() { grep -q " $1 " /proc/mounts; }
 
 ism "$CH/dev"     || "$BB" mount --bind /dev "$CH/dev"
 ism "$CH/dev/pts" || "$BB" mount -t devpts devpts "$CH/dev/pts"
+mkdir -p "$CH/proc" "$CH/sys"
 ism "$CH/proc"    || "$BB" mount -t proc proc "$CH/proc"
 ism "$CH/sys"     || "$BB" mount --bind /sys "$CH/sys"
 mkdir -p "$CH/dev/shm"
@@ -103,7 +104,17 @@ switches to the desktop user with `su - arata` (return with `exit`).
 
 ## 4. Configure Fedora
 
-### Base packages
+### Release version and base packages
+
+The minimal rootfs has no `system-release(releasever)` provide, so dnf cannot
+expand `$releasever` in the Fedora repository URLs. Set it once:
+
+```sh
+mkdir -p /etc/dnf/vars
+printf '%s\n' 45 > /etc/dnf/vars/releasever
+```
+
+Then upgrade and install the base packages:
 
 ```sh
 dnf upgrade -y
@@ -366,6 +377,7 @@ am start --user 0 -f 0x10000000 -n "$PACKAGE/$ACTIVITY" >/dev/null
 
 ism "$CH/dev"     || "$BB" mount --bind /dev "$CH/dev"
 ism "$CH/dev/pts" || "$BB" mount -t devpts devpts "$CH/dev/pts"
+mkdir -p "$CH/proc" "$CH/sys"
 ism "$CH/proc"    || "$BB" mount -t proc proc "$CH/proc"
 ism "$CH/sys"     || "$BB" mount --bind /sys "$CH/sys"
 mkdir -p "$CH/dev/shm"
