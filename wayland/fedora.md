@@ -370,12 +370,18 @@ set $mod Mod1
 set $term foot
 font pango:DejaVu Sans Mono 9
 
+# Start one terminal so the session is usable even if a modifier binding
+# does not fire.
+exec $term
 exec waybar
 exec ~/.local/bin/wayland-clipboard-sync outer
 exec ~/.local/bin/wayland-clipboard-sync nested
 
 bindsym $mod+Return exec $term
 bindsym $mod+d exec wmenu-run
+# Fallback for keyboards that have Super.
+bindsym Mod4+Return exec $term
+bindsym Mod4+d exec wmenu-run
 bindsym $mod+Shift+q kill
 bindsym $mod+Shift+e exit
 bindsym $mod+h focus left
@@ -752,8 +758,13 @@ socket before starting it.
 
 ### Keyboard input does nothing
 
-The session modifier is Alt (`$mod Mod1` in `~/.config/sway/config`); Super is
-awkward on Android keyboards. Check that Sway sees a keyboard at all:
+The session modifier is Alt (`$mod Mod1`); Super is awkward on Android
+keyboards, and `Mod4+Return`/`Mod4+d` are bound as a fallback. The on-screen
+modifier buttons (Alt, Super) are hold buttons: keep one finger on the
+modifier while tapping the second key, or the second key arrives alone. A
+terminal is started at login, so typing can be tested there directly.
+
+Check that Sway sees a keyboard at all:
 
 ```sh
 swaymsg -t get_inputs
