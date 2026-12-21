@@ -751,11 +751,16 @@ host. To stop the Android display as well:
 su -c 'am force-stop com.termux.compositor'
 ```
 
-### Clients repeat "Failed to connect to a Wayland server: Connection refused"
+### The session dies: "Failed to dispatch remote Wayland display"
 
-The Android-side Wayland host is not running (it crashed or was killed), so
-`/tmp/wayland-android/wayland-0` is a stale socket and the clipboard watchers
-retry once per second. Stop them and restart the session from Termux:
+Symptom: Sway logs `Failed to dispatch remote Wayland display` and
+`wl_display_dispatch: Broken pipe`, the windows and the bar disappear, and
+clients then repeat `Failed to connect to a Wayland server: Connection
+refused`.
+
+The Android-side Wayland host died, so `/tmp/wayland-android/wayland-0` is a
+stale socket and the clipboard watchers retry once per second. Stop them and
+restart the session from Termux:
 
 ```sh
 pkill -f wayland-clipboard-sync
@@ -763,8 +768,9 @@ pkill -f wayland-clipboard-sync
 ```
 
 The launcher starts a fresh host when none is running, and starts Sway again
-when it lost its display. If the host keeps dying, inspect
-`/data/local/tmp/wayland-host.log` and `logcat`.
+when it lost its display. The host's own log is
+`/data/local/tmp/wayland-host.log`: a Wayland protocol error from a client or
+a GPU fault ends the host there. `logcat` and the tombstones show crashes.
 
 Reloading the Sway config (`Alt+Shift+C` or `swaymsg reload`) re-reads the
 config file: `exec` lines run only once at startup, `exec_always` lines run
