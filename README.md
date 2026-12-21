@@ -7,11 +7,13 @@ its own packages and session command.
 ## Native Wayland
 
 - [Arch Linux ARM with PanVK](wayland/arch.md)
+- [Fedora 45 with Sway](wayland/fedora.md)
 
 ## X11
 
 - [Arch Linux ARM with PanVK](x11/arch.md)
 - [Debian](x11/debian.md)
+- [Fedora 45](x11/fedora.md)
 
 ## Other software
 
