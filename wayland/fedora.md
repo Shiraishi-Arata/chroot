@@ -777,6 +777,9 @@ Alt or Super do not fire from them. The custom control Super button does send
 a real Super key press, but it is a hold button: keep one finger on it while
 tapping the second key.
 
+Applications can still be launched from the terminal that starts at login:
+run `wmenu-run`, type the application name, and press Enter.
+
 Check that Sway sees a keyboard at all:
 
 ```sh
