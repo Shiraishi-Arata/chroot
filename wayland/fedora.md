@@ -199,7 +199,7 @@ creation fails. Worse, Rockchip vendor kernels enable
 paths require no patch-file download:
 
 ```sh
-dnf install -y 'dnf-command(builddep)' meson ninja-build gcc git \
+dnf install -y dnf5-plugins meson ninja-build gcc git \
   vulkan-headers vulkan-loader-devel glslang
 dnf config-manager setopt fedora-source.enabled=1 updates-source.enabled=1
 dnf builddep -y wlroots
