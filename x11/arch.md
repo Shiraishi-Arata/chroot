@@ -31,7 +31,7 @@ are not guaranteed to work.
 - At least 8 GB free in `/data`; more is recommended for applications.
 - BusyBox at `/system/xbin/bb`, with `mount` and `tar` support.
 - Termux from F-Droid or its GitHub releases, not the obsolete Play Store build.
-- The Termux:X11 Android app, matching the `termux-x11-nightly` package.
+- The Termux:Compositor Android app (`com.termux.compositor`).
 - Network access to download the release archives.
 - Root access granted to Termux.
 
@@ -110,7 +110,9 @@ mkdir -p "$CH/dev/shm"
 ism "$CH/dev/shm" || "$BB" mount -t tmpfs -o size=2G tmpfs "$CH/dev/shm"
 mkdir -p "$CH/sdcard"
 ism "$CH/sdcard"  || "$BB" mount --bind /sdcard "$CH/sdcard"
-ism "$CH/tmp"     || "$BB" mount --bind "$TTMP" "$CH/tmp"
+# $CH/tmp is itself a mount point of the chroot image, so check for the
+# Termux tmp bind specifically instead of "is anything mounted here".
+grep -qF "$TTMP $CH/tmp" /proc/mounts || "$BB" mount --bind "$TTMP" "$CH/tmp"
 
 chmod 1777 $CH/tmp
 
@@ -370,7 +372,9 @@ mkdir -p "$CH/dev/shm"
 ism "$CH/dev/shm" || "$BB" mount -t tmpfs -o size=2G tmpfs "$CH/dev/shm"
 mkdir -p "$CH/sdcard"
 ism "$CH/sdcard"  || "$BB" mount --bind /sdcard "$CH/sdcard"
-ism "$CH/tmp"     || "$BB" mount --bind "$TTMP" "$CH/tmp"
+# $CH/tmp is itself a mount point of the chroot image, so check for the
+# Termux tmp bind specifically instead of "is anything mounted here".
+grep -qF "$TTMP $CH/tmp" /proc/mounts || "$BB" mount --bind "$TTMP" "$CH/tmp"
 
 chmod 1777 $CH/tmp
 chmod 666 $CH/dev/fuse
@@ -491,12 +495,19 @@ mkdir -p "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 su -c "chown $(id -u):$(id -g) $PREFIX/tmp; chmod 1777 $PREFIX/tmp"
 
-pkill -f com.termux.x11 2>/dev/null
+pkill -f com.termux.compositor.CmdEntryPoint 2>/dev/null
 pkill pulseaudio 2>/dev/null
-rm -f "$PREFIX/tmp/.X0-lock" "$PREFIX/tmp/.X11-unix/X0"
+# The X socket directory is sticky and the socket may belong to another uid
+# (e.g. a stale Xwayland from the chroot), so remove it as root.
+su -c "rm -f $PREFIX/tmp/.X0-lock $PREFIX/tmp/.X11-unix/X0"
 sleep 1
 
-termux-x11 :0 -ac > "$HOME/x11.log" 2>&1 &
+# The termux-x11 CLI still looks for com.termux.x11; the installed display app
+# is com.termux.compositor, so start its X server entry point directly.
+APK=$(pm path com.termux.compositor | head -1 | sed 's/package://')
+CLASSPATH="$APK" /system/bin/app_process -Xnoimage-dex2oat / \
+  --nice-name=termux-x11 com.termux.compositor.CmdEntryPoint :0 -ac \
+  > "$HOME/x11.log" 2>&1 &
 X11PID=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   [ -S "$PREFIX/tmp/.X11-unix/X0" ] && break
@@ -506,7 +517,7 @@ if ! kill -0 "$X11PID" 2>/dev/null || [ ! -S "$PREFIX/tmp/.X11-unix/X0" ]; then
   printf '%s\n' 'termux-x11 failed; inspect ~/x11.log' >&2
   exit 1
 fi
-am start --user 0 -n com.termux.x11/com.termux.x11.MainActivity >/dev/null 2>&1
+# The X server broadcasts ACTION_START, which opens the display activity.
 
 # PulseAudio runs in Termux and uses Android's AAudio output. The chroot
 # connects to it over TCP; a Unix socket would not be visible in the chroot.
@@ -759,6 +770,21 @@ ls -l $PREFIX/tmp/.X11-unix/
 The socket `X0` must exist, and the chroot's `/tmp` is bound to the Termux
 `tmp` directory, so it must also be visible as `/tmp/.X11-unix/X0` inside
 Arch. If it is not, rerun the launcher so the bind mount is recreated.
+
+### sway fails with "Failed to create a Vulkan renderer"
+
+The patched wlroots from section 5.1 can be overwritten by a `wlroots0.20`
+package upgrade. Check whether the installed library still has the patch:
+
+```sh
+pacman -Qo /usr/lib/libwlroots-0.20.so
+strings /usr/lib/libwlroots-0.20.so | grep -c 'Using non-matching physical device'
+```
+
+A count of `0` means the stock library is back, so the Vulkan renderer can no
+longer match PanVK without a DRM node. Rebuild section 5.1. To get a session
+running before rebuilding, set `WLR_RENDERER=pixman` in `.start_sway.sh`; the
+compositor then renders in software instead of failing to start.
 
 ### The sway window is small or off-screen
 
