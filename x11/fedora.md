@@ -1,7 +1,7 @@
-# Fedora 45 + KDE Plasma X11 + PanVK on Android
+# Fedora 45 + XFCE 4 X11 + PanVK on Android
 
 A clean, reproducible chroot installation for a rooted ARM64 Android device.
-It uses a Fedora 45 root filesystem, Termux:Compositor, KDE Plasma's X11 session, and
+It uses a Fedora 45 root filesystem, Termux:Compositor, XFCE 4's X11 session, and
 Zink on the custom PanVK driver.
 
 The graphics path is the same PanVK driver family verified in the main
@@ -135,7 +135,7 @@ su -c 'sh /data/local/tmp/fedora_shell.sh'
 
 The remaining commands in sections 5 and 6 run inside Fedora as root.
 
-## 5. Configure Fedora and install Plasma
+## 5. Configure Fedora and install XFCE
 
 ### Release version and base packages
 
@@ -184,7 +184,7 @@ ln -sf /usr/share/zoneinfo/UTC /etc/localtime
 ### Desktop user
 
 The launchers below use `arata`. If you choose another name, change both this
-step and `USERNAME=` in the Plasma launcher.
+step and `USERNAME=` in the XFCE launcher.
 
 ```sh
 passwd
@@ -214,18 +214,19 @@ systemd-sysusers
 `systemd-sysusers` is a standalone helper; it creates service users without a
 running systemd.
 
-### KDE Plasma and verification tools
+### XFCE and verification tools
 
 ```sh
-dnf install -y plasma-desktop plasma-workspace-x11 kwin-x11 konsole dolphin \
+dnf install -y xfce4-session xfce4-panel xfwm4 xfdesktop xfce4-terminal \
+  thunar xfce4-settings xfce4-appfinder xfce4-power-manager xfconf \
   mesa-dri-drivers mesa-vulkan-drivers mesa-libGL mesa-libEGL mesa-libgbm \
   vulkan-tools glx-utils egl-utils glmark2 \
   xclip xrandr xdpyinfo xwininfo dejavu-sans-fonts dejavu-sans-mono-fonts
-command -v startplasma-x11
+command -v startxfce4
 ```
 
-The last command must print a path; `startplasma-x11` is provided by
-`plasma-workspace-x11`. This guide uses Plasma X11 deliberately; Termux:Compositor is
+The last command must print a path; `startxfce4` is provided by
+`xfce4-session`. This guide uses XFCE X11 deliberately; Termux:Compositor is
 an X server, not a Wayland compositor.
 
 ### SELinux
@@ -262,14 +263,14 @@ Exit the Fedora root shell and return to Termux:
 exit
 ```
 
-## 7. Create the Plasma launchers
+## 7. Create the XFCE launchers
 
 ### Root-side session launcher
 
-Create `/data/local/tmp/start_fedora_plasma.sh` from Termux:
+Create `/data/local/tmp/start_fedora_xfce.sh` from Termux:
 
 ```sh
-su -c 'cat > /data/local/tmp/start_fedora_plasma.sh' <<'EOF'
+su -c 'cat > /data/local/tmp/start_fedora_xfce.sh' <<'EOF'
 #!/bin/sh
 CH=/data/local/tmp/chrootFedora
 TTMP=/data/data/com.termux/files/usr/tmp
@@ -303,8 +304,8 @@ printf '%s\n' 'nameserver 1.1.1.1' > "$CH/etc/resolv.conf"
   mkdir -p /run/dbus
   dbus-daemon --system --fork'
 
-S=$CH/home/$USERNAME/.start_plasma.sh
-cat > "$S" <<'PLASMA_EOF'
+S=$CH/home/$USERNAME/.start_xfce.sh
+cat > "$S" <<'XFCE_EOF'
 #!/bin/sh
 XDG_RUNTIME_DIR="/tmp/runtime-$(id -u)"
 export XDG_RUNTIME_DIR
@@ -315,8 +316,7 @@ chmod 700 "$XDG_RUNTIME_DIR"
 export DISPLAY=:0
 export PULSE_SERVER=tcp:127.0.0.1:4713
 export XDG_SESSION_TYPE=x11
-export XDG_CURRENT_DESKTOP=KDE
-export KDE_FULL_SESSION=true
+export XDG_CURRENT_DESKTOP=XFCE
 
 unset LIBGL_ALWAYS_SOFTWARE LIBGL_KOPPER_DISABLE
 unset MESA_GL_VERSION_OVERRIDE MESA_GLSL_VERSION_OVERRIDE
@@ -334,20 +334,25 @@ export PANVK_KBASE_HEAP_CHUNKS=32,400
 export PANVK_KBASE_HEAP_RENEW_INTERVAL=0
 export PANVK_KBASE_HEAP_RENEW_WORK=0
 
-export QT_QUICK_BACKEND=opengl
+# Turn on Xfwm4's compositor for the session before it starts.
+mkdir -p "$HOME/.config/xfce4/xfconf/xfce-perchannel-xml"
+cat > "$HOME/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml" <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<channel name="xfwm4" version="1.0">
+  <property name="general" type="empty">
+    <property name="use_compositing" type="bool" value="true"/>
+  </property>
+</channel>
+XML
 
-# Start KWin's OpenGL compositor with the Plasma session.
-kwriteconfig6 --file kwinrc --group Compositing --key Enabled true
-kwriteconfig6 --file startkderc --group General --key systemdBoot false
-
-exec dbus-launch --exit-with-session startplasma-x11
-PLASMA_EOF
+exec dbus-launch --exit-with-session startxfce4
+XFCE_EOF
 
 chmod 700 "$S"
-"$BB" chroot "$CH" /bin/chown "$USERNAME:$USERNAME" "/home/$USERNAME/.start_plasma.sh"
-exec "$BB" chroot "$CH" /bin/su - "$USERNAME" -c "/home/$USERNAME/.start_plasma.sh"
+"$BB" chroot "$CH" /bin/chown "$USERNAME:$USERNAME" "/home/$USERNAME/.start_xfce.sh"
+exec "$BB" chroot "$CH" /bin/su - "$USERNAME" -c "/home/$USERNAME/.start_xfce.sh"
 EOF
-su -c 'chmod 700 /data/local/tmp/start_fedora_plasma.sh'
+su -c 'chmod 700 /data/local/tmp/start_fedora_xfce.sh'
 ```
 
 `PANVK_CSF_DESC_DIRTY=0` disables the driver's per-stage descriptor-table
@@ -360,10 +365,10 @@ heavy tiling, raise the initial value.
 
 ### Termux-side launcher
 
-Create `~/fedora-plasma.sh` as the normal Termux user:
+Create `~/fedora-xfce.sh` as the normal Termux user:
 
 ```sh
-cat > ~/fedora-plasma.sh <<'EOF'
+cat > ~/fedora-xfce.sh <<'EOF'
 #!/bin/bash
 export XDG_RUNTIME_DIR="$HOME/.runtime"
 mkdir -p "$XDG_RUNTIME_DIR"
@@ -429,9 +434,9 @@ if [ "$audio_ready" -ne 1 ]; then
 fi
 
 chmod 1777 "$PREFIX/tmp"
-exec su -c 'sh /data/local/tmp/start_fedora_plasma.sh'
+exec su -c 'sh /data/local/tmp/start_fedora_xfce.sh'
 EOF
-chmod 700 ~/fedora-plasma.sh
+chmod 700 ~/fedora-xfce.sh
 ```
 
 ## 8. Start and verify
@@ -440,10 +445,10 @@ Starting the launcher stops the existing Termux:Compositor and PulseAudio proces
 so save work in graphical applications first.
 
 ```sh
-~/fedora-plasma.sh
+~/fedora-xfce.sh
 ```
 
-The Termux:Compositor app should open into Plasma. Inside a Konsole terminal, logged
+The Termux:Compositor app should open into XFCE. Inside an xfce4-terminal, logged
 in as `arata`, run:
 
 ```sh
@@ -470,23 +475,19 @@ Expected results:
   `PANVK_KBASE_HEAP_CHUNKS=32,400` and both renewal values as `0`.
 - Vulkan selects the Mali device, not llvmpipe.
 - GLX reports `direct rendering: Yes` and Zink as the renderer.
-- No `failed to create dri2 screen`, `drisw`, or QtQuick software fallback
+- No `failed to create dri2 screen`, `drisw`, or toolkit software fallback
   errors appear.
 
-KWin compositing starts with Plasma. Confirm that it is active:
+Xfwm4 compositing starts with the XFCE session. Confirm that it is active:
 
 ```sh
-dbus-send --session --print-reply --dest=org.kde.KWin /Compositor \
-  org.freedesktop.DBus.Properties.Get \
-  string:org.kde.kwin.Compositing string:active
+xfconf-query -c xfwm4 -p /general/use_compositing
 ```
 
-The reply must contain `boolean true`. If compositing produces a black screen,
-press <kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F12</kbd> to toggle it off and
-disable it for later logins:
+The reply must be `true`. If compositing produces a black screen, disable it:
 
 ```sh
-kwriteconfig6 --file kwinrc --group Compositing --key Enabled false
+xfconf-query -c xfwm4 -p /general/use_compositing -s false
 ```
 
 ## Updates and rollback
@@ -507,7 +508,7 @@ Start a new login session afterwards.
 ### Restore distribution Mesa
 
 Reinstall the Fedora Mesa packages and remove the custom PanVK variables from
-`.start_plasma.sh`:
+`.start_xfce.sh`:
 
 ```sh
 dnf reinstall -y mesa-dri-drivers mesa-vulkan-drivers mesa-libGL mesa-libEGL
@@ -556,18 +557,17 @@ root and do not require `sudo`.
 There is no systemd init in a chroot. The launchers start D-Bus manually with
 `dbus-daemon --system --fork`.
 
-### EGL/GLX tries `drisw` or QtQuick falls back to software
+### EGL/GLX tries `drisw` or a toolkit falls back to software
 
-Confirm the session environment inside Plasma:
+Confirm the session environment inside XFCE:
 
 ```sh
-env | grep -E 'LIBGL|GALLIUM_DRIVER|MESA_LOADER_DRIVER_OVERRIDE|VK_DRIVER_FILES|QT_QUICK_BACKEND'
+env | grep -E 'LIBGL|GALLIUM_DRIVER|MESA_LOADER_DRIVER_OVERRIDE|VK_DRIVER_FILES'
 ```
 
 Expected values include `GALLIUM_DRIVER=zink`,
-`MESA_LOADER_DRIVER_OVERRIDE=zink`, the PanVK ICD path,
-`PANVK_CSF_DESC_DIRTY=0`, and `QT_QUICK_BACKEND=opengl`. No
-`LIBGL_ALWAYS_SOFTWARE` value should be present.
+`MESA_LOADER_DRIVER_OVERRIDE=zink`, the PanVK ICD path and
+`PANVK_CSF_DESC_DIRTY=0`. No `LIBGL_ALWAYS_SOFTWARE` value should be present.
 
 ### Vulkan lists both Mali and llvmpipe
 
@@ -586,11 +586,11 @@ Inspect the logs from Termux:
 ```sh
 cat ~/x11.log
 cat ~/pulse.log
-su -c 'sh /data/local/tmp/start_fedora_plasma.sh'
+su -c 'sh /data/local/tmp/start_fedora_xfce.sh'
 ```
 
-The last command runs Plasma in the foreground and preserves its error output.
-Also verify `command -v startplasma-x11` inside Fedora and that the `arata`
+The last command runs XFCE in the foreground and preserves its error output.
+Also verify `command -v startxfce4` inside Fedora and that the `arata`
 user exists.
 
 ### Locale warnings
