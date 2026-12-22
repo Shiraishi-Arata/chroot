@@ -422,12 +422,19 @@ HOSTLIBS=/data/local/tmp/wayland-host-libs
 APK=$(pm path "$PACKAGE" | head -1 | sed 's/package://')
 ism() { grep -q " $1 " /proc/mounts; }
 in_chroot() { "$BB" chroot "$CH" /bin/sh -c "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; $1"; }
-host_running() { "$BB" pgrep -x wayland-host >/dev/null 2>&1; }
+host_pid() { sed -n 's/^pid=//p' "$HOST_RUNTIME/session.status" 2>/dev/null; }
+# app_process keeps comm "main", so pgrep -x wayland-host never matches; check
+# the pid recorded by the host itself and its command line instead.
+host_running() {
+  pid=$(host_pid)
+  [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ] && \
+    tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q wayland-host
+}
 sway_running() { in_chroot "pgrep -x sway" >/dev/null 2>&1; }
 host_clients() { sed -n 's/^clients=//p' "$HOST_RUNTIME/session.status" 2>/dev/null; }
 host_attached() {
   # Only trust the status file of the host that is running now.
-  [ "$(sed -n 's/^pid=//p' "$HOST_RUNTIME/session.status" 2>/dev/null)" = "$("$BB" pgrep -x wayland-host | head -1)" ] || return 1
+  host_running || return 1
   [ -n "$(host_clients)" ] && [ "$(host_clients)" -gt 0 ] 2>/dev/null
 }
 
@@ -441,7 +448,7 @@ if host_running && [ "$restart" = 0 ]; then
   started_host=0
 else
   started_host=1
-  if host_running; then "$BB" pkill -x wayland-host; sleep 1; fi
+  if host_running; then kill -9 "$(host_pid)" 2>/dev/null; sleep 1; fi
   # app_process has no APK native-library path: stage the compositor library
   # from the installed APK (always, so an updated APK never leaves a stale one).
   mkdir -p "$HOSTLIBS"
@@ -581,6 +588,91 @@ measured about 370 fps with `wl_shm` and about 1430 fps with dmabuf in the
 instead, which is why X11 never showed this cost. `PANVK_FPS_LOG=<file>` writes
 PanVK's per-second present statistics if the frame rate needs to be checked
 again.
+
+### Restart the session after a GPU device loss
+
+The Mali firmware can raise a GPU-wide fault (a shareability fault on an
+atomic access, exception `0x88`, or a translation fault, `0xc0`-`0xc2`) that
+kills every GPU context, including the closed Mali driver the Android-side
+host renders with. `wayland-host` then exits by design and Sway is left
+without a display. This watchdog restarts both whenever the host disappears:
+
+```sh
+su -c 'cat > /data/local/tmp/session-watchdog.sh' <<'EOF'
+#!/system/bin/sh
+CH=/data/local/tmp/chrootFedora
+PACKAGE=com.termux.compositor
+ACTIVITY=com.termux.compositor.MainActivity\$NativeWayland
+HOST_RUNTIME=/data/data/$PACKAGE/cache/wayland-runtime
+TTMP=/data/data/com.termux/files/usr/tmp
+HOSTLIBS=/data/local/tmp/wayland-host-libs
+LOG=/data/local/tmp/session-watchdog.log
+log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> $LOG; }
+ism() { grep -q " $1 " /proc/mounts; }
+host_pid() { sed -n 's/^pid=//p' "$HOST_RUNTIME/session.status" 2>/dev/null; }
+host_running() {
+  p=$(host_pid)
+  [ -n "$p" ] && [ -r "/proc/$p/cmdline" ] && \
+    tr '\0' ' ' < "/proc/$p/cmdline" | grep -q wayland-host
+}
+
+last=0
+while true; do
+  if ! host_running; then
+    now=$(date +%s)
+    if [ $((now - last)) -ge 20 ]; then
+      last=$now
+      log "wayland-host is gone; restarting the session"
+      pkill -9 -x sway 2>/dev/null
+      pkill -9 -x swayidle 2>/dev/null
+      pkill -9 -x swaylock 2>/dev/null
+      sleep 1
+      # Mounts the chroot needs; they are lost on reboot.
+      ism "$CH/dev"     || mount --bind /dev "$CH/dev"
+      ism "$CH/dev/pts" || mount -t devpts devpts "$CH/dev/pts"
+      ism "$CH/proc"    || mount -t proc proc "$CH/proc"
+      ism "$CH/sys"     || mount --bind /sys "$CH/sys"
+      mkdir -p "$CH/dev/shm"
+      ism "$CH/dev/shm" || mount -t tmpfs -o size=256M,mode=1777 tmpfs "$CH/dev/shm"
+      mkdir -p "$CH/sdcard"
+      ism "$CH/sdcard"  || mount --bind /sdcard "$CH/sdcard"
+      mkdir -p "$CH/tmp"
+      grep -qF "$TTMP $CH/tmp" /proc/mounts || mount --bind "$TTMP" "$CH/tmp"
+      chmod 1777 "$CH/tmp"
+      mkdir -p "$CH/tmp/wayland-android"
+      grep -qF "$HOST_RUNTIME $CH/tmp/wayland-android" /proc/mounts || \
+        mount --bind "$HOST_RUNTIME" "$CH/tmp/wayland-android"
+      chmod 711 "$HOST_RUNTIME"
+      APK=$(pm path "$PACKAGE" | head -1 | sed 's/package://')
+      rm -f "$HOST_RUNTIME/wayland-0" "$HOST_RUNTIME/wayland-0.lock" \
+            "$HOST_RUNTIME/session.status"
+      CLASSPATH="$APK" LD_LIBRARY_PATH="$HOSTLIBS" setsid \
+        /system/bin/app_process -Xnoimage-dex2oat / --nice-name=wayland-host \
+        com.termux.compositor.CmdEntryPoint -wayland \
+        >>/data/local/tmp/wayland-host.log 2>&1 </dev/null &
+      count=0
+      while [ ! -S "$HOST_RUNTIME/wayland-0" ]; do
+        count=$((count + 1))
+        [ $count -gt 100 ] && break
+        sleep 0.1
+      done
+      [ -S "$HOST_RUNTIME/wayland-0" ] && chmod 666 "$HOST_RUNTIME/wayland-0"
+      am start --user 0 -f 0x10000000 -n "$PACKAGE/$ACTIVITY" >/dev/null 2>&1
+      sleep 2
+      chroot "$CH" /usr/bin/su - arata -c /home/arata/.start_sway.sh \
+        >/data/local/tmp/sway-start.log 2>&1 &
+      log "session restarted"
+    fi
+  fi
+  sleep 5
+done
+EOF
+su -c 'chmod 700 /data/local/tmp/session-watchdog.sh'
+su -c 'setsid /data/local/tmp/session-watchdog.sh >/dev/null 2>&1 </dev/null &'
+```
+
+It writes restarts to `/data/local/tmp/session-watchdog.log`. Stop it with
+`su -c 'pkill -f session-watchdog.sh'`.
 
 ## 8. Create the Termux session launcher
 
