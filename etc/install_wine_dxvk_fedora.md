@@ -151,18 +151,25 @@ Then force the D3D11 and DXGI DLLs to the copies just installed, so Wine loads
 DXVK instead of its own slower wined3d:
 
 ```bash
-export PATH=~/winesetup/box64/usr/local/bin:~/winesetup/wine-11.23-amd64/bin:$PATH
+export WINEBIN=~/winesetup/wine-11.23-amd64/bin
+export BOX64BIN=~/winesetup/box64/usr/local/bin
+export PATH=$BOX64BIN:$WINEBIN:$PATH
 export BOX64_LD_LIBRARY_PATH=~/winesetup/box64/usr/lib/box64-x86_64-linux-gnu
 export WINEPREFIX=~/.wine-ft
+
+# The server exits when idle, so start it again before these short commands.
+$BOX64BIN/box64 $WINEBIN/wineserver >/dev/null 2>&1 &
+sleep 2
 
 box64 wine reg add 'HKCU\Software\Wine\DllOverrides' /v d3d11     /d native /f
 box64 wine reg add 'HKCU\Software\Wine\DllOverrides' /v dxgi      /d native /f
 box64 wine reg add 'HKCU\Software\Wine\DllOverrides' /v d3d10core /d native /f
 ```
 
-Each `reg` command may print `wine: could not exec wineserver` for the second
-and third call, because the server exits between short commands. Repeat the
-`nohup ... wineserver` line from step 4 before re-running a failing `reg` command.
+If a `reg` command still prints `wine: could not exec wineserver`, the server
+exited between commands: re-run the two server lines and the failing command.
+Without the binfmt registration from step 8, Wine cannot start the server
+itself.
 
 The launcher script in step 6 sets the same overrides through
 `WINEDLLOVERRIDES`, so a partial registry edit does not affect launching.
