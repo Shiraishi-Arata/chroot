@@ -30,16 +30,19 @@ Android kernels are not covered.
 Run as the desktop user (`arata` in `x11/fedora.md`):
 
 ```bash
-sudo dnf install -y wget xz dpkg freetype fontconfig alsa-lib gnutls \
-  libX11 libXext libXrender libXfixes libXi libXcursor libXrandr \
-  libXinerama libXcomposite mesa-libGL mesa-libEGL vulkan-loader \
-  pulseaudio-libs
+sudo dnf install -y wget xz dpkg libgcc libstdc++ freetype fontconfig \
+  alsa-lib gnutls libX11 libXext libXrender libXfixes libXi libXcursor \
+  libXrandr libXinerama libXcomposite mesa-libGL mesa-libEGL \
+  vulkan-loader pulseaudio-libs
 ```
 
 `xz` provides `xz` for the Wine archive, and `dpkg` provides `dpkg-deb` for
-the Box64 install in step 3. The rest are Wine runtime libraries; the XFCE
-desktop from `x11/fedora.md` already provides most of them, so `dnf` only adds
-what is missing.
+the Box64 install in step 3. `libgcc` and `libstdc++` provide the GCC runtime
+libraries Wine's Unix-side libraries link against; a minimal Fedora rootfs
+does not include them, and Wine fails with
+`Error loading needed lib libgcc_s.so.1`. The rest are Wine runtime
+libraries; the XFCE desktop from `x11/fedora.md` already provides most of
+them, so `dnf` only adds what is missing.
 
 ## 2. Check the Vulkan device
 
