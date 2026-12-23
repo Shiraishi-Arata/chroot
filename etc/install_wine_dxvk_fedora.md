@@ -86,10 +86,12 @@ wget -O dxvk-3.2.1.tar.gz \
 tar -xzf dxvk-3.2.1.tar.gz
 ```
 
-`dpkg-deb` only unpacks the ARM64 Box64 files into the home directory; nothing
-is installed system-wide or registered with RPM. Do not use `dpkg -i` on
-Fedora: the package's Debian dependencies are not installed there. Verify the
-result:
+`dpkg-deb` only unpacks the Box64 files into the home directory; nothing is
+installed system-wide or registered with RPM. Do not use `dpkg -i` on Fedora:
+the package's Debian dependencies are not installed there. The package also
+ships the x86-64 support libraries Wine needs (including `libgcc_s.so.1`)
+under `box64/usr/lib/box64-x86_64-linux-gnu/`; steps 4 and 6 add that
+directory with `BOX64_LD_LIBRARY_PATH`. Verify the result:
 
 ```bash
 test -x ~/winesetup/box64/usr/local/bin/box64 && echo box64-ok
@@ -115,6 +117,7 @@ then create the prefix:
 ```bash
 export WINEBIN=~/winesetup/wine-11.23-amd64/bin
 export BOX64BIN=~/winesetup/box64/usr/local/bin
+export BOX64_LD_LIBRARY_PATH=~/winesetup/box64/usr/lib/box64-x86_64-linux-gnu
 export WINEPREFIX=~/.wine-ft
 export PATH=$BOX64BIN:$WINEBIN:$PATH
 
@@ -125,9 +128,13 @@ WINEDLLOVERRIDES="mscoree,mshtml=" WINEDEBUG=-all \
   $BOX64BIN/box64 $WINEBIN/wine wineboot --init
 ```
 
-`mscoree` and `mshtml` are disabled so Wine never offers to download Mono or
-Gecko; they are not needed for games. Prefix creation takes a few minutes on
-emulated ARM. Mali kernel driver messages in the output are normal.
+`BOX64_LD_LIBRARY_PATH` points Box64 at the x86-64 libraries shipped in the
+Box64 package; without it Wine fails with
+`Error loading needed lib libgcc_s.so.1`, because Fedora has no x86-64
+libraries of its own. `mscoree` and `mshtml` are disabled so Wine never offers
+to download Mono or Gecko; they are not needed for games. Prefix creation
+takes a few minutes on emulated ARM. Mali kernel driver messages in the
+output are normal.
 
 ## 5. Install DXVK into the prefix
 
@@ -140,6 +147,7 @@ DXVK instead of its own slower wined3d:
 
 ```bash
 export PATH=~/winesetup/box64/usr/local/bin:~/winesetup/wine-11.23-amd64/bin:$PATH
+export BOX64_LD_LIBRARY_PATH=~/winesetup/box64/usr/lib/box64-x86_64-linux-gnu
 export WINEPREFIX=~/.wine-ft
 
 box64 wine reg add 'HKCU\Software\Wine\DllOverrides' /v d3d11     /d native /f
@@ -163,6 +171,7 @@ path as needed:
 #!/bin/bash
 export WINEBIN=/home/$(id -un)/winesetup/wine-11.23-amd64/bin
 export BOX64BIN=/home/$(id -un)/winesetup/box64/usr/local/bin
+export BOX64_LD_LIBRARY_PATH=/home/$(id -un)/winesetup/box64/usr/lib/box64-x86_64-linux-gnu
 export WINEPREFIX=/home/$(id -un)/.wine-ft
 export PATH=$BOX64BIN:$WINEBIN:$PATH
 
@@ -356,6 +365,18 @@ sudo dnf install -y libXcursor
 
 The package list in step 1 covers the usual ones.
 
+`Error loading needed lib libgcc_s.so.1`
+
+Box64 cannot find the x86-64 libraries shipped in its own package. Export the
+directory as in step 4:
+
+```bash
+export BOX64_LD_LIBRARY_PATH=~/winesetup/box64/usr/lib/box64-x86_64-linux-gnu
+```
+
+Installing Fedora's aarch64 `libgcc` does not help here: the emulated Wine
+libraries need the x86-64 build, which only the Box64 package provides.
+
 The program starts and immediately exits with no message
 
 Run it with diagnostics and keep the log:
@@ -419,6 +440,7 @@ $BOX64BIN/box64 $WINEBIN/wineserver -k
 ## 11. Paths after installation
 
 - Box64 binary: `~/winesetup/box64/usr/local/bin/box64`
+- Box64 x86-64 support libraries: `~/winesetup/box64/usr/lib/box64-x86_64-linux-gnu`
 - Wine 11.23: `~/winesetup/wine-11.23-amd64`
 - DXVK source archive: `~/winesetup/dxvk-3.2.1`
 - Wine prefix with DXVK installed: `~/.wine-ft`

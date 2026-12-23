@@ -83,7 +83,10 @@ test -x ~/winesetup/wine-11.23-amd64/bin/wine && echo wine-ok
 ```
 
 Both must print. Nothing is installed into system paths by these steps; the
-binaries run from the home directory.
+binaries run from the home directory. The Box64 package also ships the x86-64
+support libraries Wine needs (including `libgcc_s.so.1`) under
+`box64/usr/lib/box64-x86_64-linux-gnu/`; steps 4 and 6 point
+`BOX64_LD_LIBRARY_PATH` at it.
 
 ## 4. Create the Wine prefix
 
@@ -101,6 +104,7 @@ then create the prefix:
 ```bash
 export WINEBIN=~/winesetup/wine-11.23-amd64/bin
 export BOX64BIN=~/winesetup/box64/usr/local/bin
+export BOX64_LD_LIBRARY_PATH=~/winesetup/box64/usr/lib/box64-x86_64-linux-gnu
 export WINEPREFIX=~/.wine-ft
 export PATH=$BOX64BIN:$WINEBIN:$PATH
 
@@ -111,6 +115,9 @@ WINEDLLOVERRIDES="mscoree,mshtml=" WINEDEBUG=-all \
   $BOX64BIN/box64 $WINEBIN/wine wineboot --init
 ```
 
+`BOX64_LD_LIBRARY_PATH` points Box64 at the x86-64 libraries shipped in the
+Box64 package; without it Wine fails with
+`Error loading needed lib libgcc_s.so.1`.
 `mscoree` and `mshtml` are disabled so Wine never offers to download Mono or
 Gecko; they are not needed for games. Prefix creation takes a few minutes on
 emulated ARM. Mali kernel driver messages in the output are normal.
@@ -126,6 +133,7 @@ DXVK instead of its own slower wined3d:
 
 ```bash
 export PATH=~/winesetup/box64/usr/local/bin:~/winesetup/wine-11.23-amd64/bin:$PATH
+export BOX64_LD_LIBRARY_PATH=~/winesetup/box64/usr/lib/box64-x86_64-linux-gnu
 export WINEPREFIX=~/.wine-ft
 
 box64 wine reg add 'HKCU\Software\Wine\DllOverrides' /v d3d11    /d native /f
@@ -149,6 +157,7 @@ path as needed:
 #!/bin/bash
 export WINEBIN=/home/$(id -un)/winesetup/wine-11.23-amd64/bin
 export BOX64BIN=/home/$(id -un)/winesetup/box64/usr/local/bin
+export BOX64_LD_LIBRARY_PATH=/home/$(id -un)/winesetup/box64/usr/lib/box64-x86_64-linux-gnu
 export WINEPREFIX=/home/$(id -un)/.wine-ft
 export PATH=$BOX64BIN:$WINEBIN:$PATH
 
@@ -350,6 +359,7 @@ recreate the prefix with `WINEDLLOVERRIDES="mscoree,mshtml="` present.
 ## 11. Paths after installation
 
 - Box64 binary: `~/winesetup/box64/usr/local/bin/box64`
+- Box64 x86-64 support libraries: `~/winesetup/box64/usr/lib/box64-x86_64-linux-gnu`
 - Wine 11.23: `~/winesetup/wine-11.23-amd64`
 - DXVK source archive: `~/winesetup/dxvk-3.2.1`
 - Wine prefix with DXVK installed: `~/.wine-ft`
