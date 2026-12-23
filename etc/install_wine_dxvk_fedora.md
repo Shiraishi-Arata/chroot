@@ -64,9 +64,11 @@ mkdir -p ~/winesetup
 cd ~/winesetup
 
 # Box64 0.4.5, RK3588-specialized build. Fedora's own box64 package is older
-# (0.3.6 at the time of writing), so this pins the build the Debian guide uses.
-wget -O box64-rk3588.deb \
-  https://ryanfortner.github.io/box64-debs/debian/box64-rk3588_0.4.5+20261208.0df733f-1_arm64.deb
+# (0.3.6 at the time of writing). The package repository rebuilds daily and
+# deletes old files, so resolve the current name from its index first.
+BOX64_PKG=$(wget -qO- https://rfort.net/box64-debs/debian/Packages |
+  awk '/^Package: box64-rk3588$/{found=1} found && /^Filename:/{sub(/^\.\//,"",$2); print $2; exit}')
+wget -O box64-rk3588.deb "https://rfort.net/box64-debs/debian/$BOX64_PKG"
 mkdir -p box64
 dpkg-deb -x box64-rk3588.deb box64/
 
