@@ -18,4 +18,5 @@ its own packages and session command.
 ## Other software
 
 - [Firefox](etc/install_latest_firefox.md)
-- [Wine and DXVK](etc/install_wine_dxvk.md)
+- [Wine and DXVK (Debian)](etc/install_wine_dxvk.md)
+- [Wine and DXVK (Fedora)](etc/install_wine_dxvk_fedora.md)
