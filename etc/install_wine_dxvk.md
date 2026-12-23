@@ -108,6 +108,9 @@ export BOX64_LD_LIBRARY_PATH=~/winesetup/box64/usr/lib/box64-x86_64-linux-gnu
 export WINEPREFIX=~/.wine-ft
 export PATH=$BOX64BIN:$WINEBIN:$PATH
 
+# wineserver chdirs into the prefix; it must exist before the server starts
+mkdir -p "$WINEPREFIX"
+
 nohup $BOX64BIN/box64 $WINEBIN/wineserver >/dev/null 2>&1 &
 sleep 4
 
@@ -117,7 +120,9 @@ WINEDLLOVERRIDES="mscoree,mshtml=" WINEDEBUG=-all \
 
 `BOX64_LD_LIBRARY_PATH` points Box64 at the x86-64 libraries shipped in the
 Box64 package; without it Wine fails with
-`Error loading needed lib libgcc_s.so.1`.
+`Error loading needed lib libgcc_s.so.1`. `mkdir` is required on a fresh
+setup: `wineserver` chdirs into the prefix and exits with
+`chdir ... No such file or directory` if it does not exist.
 `mscoree` and `mshtml` are disabled so Wine never offers to download Mono or
 Gecko; they are not needed for games. Prefix creation takes a few minutes on
 emulated ARM. Mali kernel driver messages in the output are normal.
