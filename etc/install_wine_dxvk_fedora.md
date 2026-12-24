@@ -204,7 +204,11 @@ export PANVK_KBASE_HEAP_RENEW_WORK=0
 TARGET="${1:-}"
 if [ -n "$TARGET" ] && [ -f "$TARGET" ]; then
     case "$TARGET" in
-        *.exe|*.EXE|*.msi|*.bat|*.cmd|*.lnk) cd "$(dirname "$(readlink -f "$TARGET")")" || exit 1 ;;
+        *.exe|*.EXE|*.msi|*.bat|*.cmd|*.lnk)
+            TARGET="$(readlink -f "$TARGET")"
+            set -- "$TARGET" "${@:2}"
+            cd "$(dirname "$TARGET")" || exit 1
+            ;;
     esac
 fi
 
@@ -249,7 +253,8 @@ sudo dnf install -y xdg-utils desktop-file-utils
 ```
 
 Create `~/.local/share/applications/wine.desktop` (create the directory if
-needed):
+needed), replacing `REPLACE_WITH_YOUR_USER` with the desktop username in both
+paths:
 
 ```ini
 [Desktop Entry]
@@ -276,6 +281,7 @@ xdg-mime default wine.desktop application/x-msdownload
 xdg-mime default wine.desktop application/x-wine-extension-msp
 xdg-mime default wine.desktop application/x-wine-extension-reg
 update-desktop-database ~/.local/share/applications
+desktop-file-validate ~/.local/share/applications/wine.desktop
 thunar -q
 ```
 
@@ -310,7 +316,11 @@ sudo ln -sf ~/winesetup/wine-11.23-amd64/bin/wineserver /usr/local/bin/wineserve
 ```
 
 If the mount fails, the kernel has no binfmt_misc support and this section
-must be skipped; everything before it still works.
+must be skipped; everything before it still works. Some container kernels do
+not provide binfmt_misc at all: check with `grep binfmt /proc/filesystems`
+before mounting. When the mount or the check fails, there is no system-wide
+handler; keep using `~/winesetup/run-wine.sh`, which pre-starts `wineserver`
+under Box64 and does not need binfmt_misc.
 
 Register the x86-64 ELF handler (the magic line from Box64's
 `system/box64.conf.cmake`) and the PE ("MZ") handler:
